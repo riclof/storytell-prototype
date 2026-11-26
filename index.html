@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storytell – Racontez-moi</title>
+<!--
+  Prototype Storytell v0.4 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
+  - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
+    sinon synthèse vocale du navigateur (meilleure voix française disponible).
+  - Questions : script chronologique fixe + relances simples (PAS encore d'IA).
+  - Transcription : enregistrée dans le navigateur (localStorage) + export .txt / .json.
+  HYPOTHÈSES (à valider) : marquées « [HYPOTHÈSE] » ci-dessous.
+-->
+<style>
+  :root{
+    --bg:#fbf6ef; --card:#ffffff; --ink:#3a2f28; --soft:#7a6a5d;
+    --accent:#c0672f; --accent-ink:#fff; --listen:#2f7d5b; --line:#eadfd2;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#211b17; --card:#2c241f; --ink:#f3e9df; --soft:#bfae9f;
+      --accent:#e08a50; --accent-ink:#211b17; --listen:#5fbf93; --line:#3e342d; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:Georgia,"Times New Roman",serif;font-size:22px;line-height:1.5}
+  main{max-width:760px;margin:0 auto;padding:24px 16px 48px}
+  h1{font-size:30px;margin:0 0 4px;font-weight:normal}
+  .chap{color:var(--soft);font-size:18px;margin-bottom:20px}
+  .question{background:var(--card);border:1px solid var(--line);border-radius:18px;
+    padding:24px;font-size:28px;min-height:120px}
+  .live{color:var(--soft);font-style:italic;min-height:2em;margin:16px 4px}
+  .big{display:block;width:100%;border:0;border-radius:999px;padding:26px;
+    font-size:28px;font-family:inherit;cursor:pointer;background:var(--accent);color:var(--accent-ink)}
+  .big.listening{background:var(--listen)}
+  .big:disabled{opacity:.5;cursor:default}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .small{flex:1 1 140px;border:1px solid var(--line);background:var(--card);color:var(--ink);
+    border-radius:14px;padding:14px;font-size:19px;font-family:inherit;cursor:pointer}
+  details{margin-top:28px}
+  summary{cursor:pointer;color:var(--soft);font-size:19px}
+  .log p{margin:10px 0;font-size:19px}
+  .log .a{color:var(--accent)}
+  textarea{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;
+    border:1px solid var(--line);background:var(--card);color:var(--ink);margin-top:12px}
+  .warn{background:#fde9d9;color:#6b3410;padding:14px;border-radius:12px;font-size:18px;margin-bottom:16px}
+  /* Avatar */
+  .avatar{display:flex;justify-content:center;margin:4px 0 18px}
+  .avatar svg{width:190px;height:190px;overflow:visible}
+  .avatar .halo{fill:none;stroke:var(--listen);stroke-width:5;opacity:0;transform-origin:100px 100px}
+  .avatar.listening .halo{animation:halo 2s ease-in-out infinite}
+  @keyframes halo{0%{opacity:.15;transform:scale(.97)}50%{opacity:.55;transform:scale(1.03)}100%{opacity:.15;transform:scale(.97)}}
+  .avatar .head{transform-origin:100px 170px;animation:breathe 5s ease-in-out infinite}
+  .avatar.listening .head{animation:nod 3.2s ease-in-out infinite}
+  @keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+  @keyframes nod{0%,100%{transform:rotate(0)}30%{transform:rotate(-4deg)}60%{transform:rotate(-2deg) translateY(2px)}}
+  .avatar .brow{transition:transform .3s}
+  .avatar.listening .brow{transform:translateY(-3px)}
+  .avatar.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Racontez-moi votre vie</h1>
+  <div class="chap" id="chap">Appuyez sur le bouton pour commencer.</div>
+  <div id="warn"></div>
+  <div class="avatar" id="avatar" aria-hidden="true">
+    <svg viewBox="0 0 200 200">
+      <circle class="halo" cx="100" cy="100" r="96"/>
+      <g class="head">
+        <!-- cheveux arrière -->
+        <path d="M38 110 C30 50 70 22 100 22 C130 22 170 50 162 110 C160 140 150 150 150 150 L50 150 C50 150 40 140 38 110Z" fill="#d9d4cf"/>
+        <!-- cou + épaules -->
+        <path d="M80 150 L80 168 C60 172 42 182 36 200 L164 200 C158 182 140 172 120 168 L120 150Z" fill="#f0c9a8"/>
+        <path d="M36 200 C42 182 60 174 80 170 C88 180 112 180 120 170 C140 174 158 182 164 200Z" fill="#b5653a"/>
+        <!-- visage -->
+        <ellipse cx="100" cy="102" rx="52" ry="60" fill="#f6d3b3"/>
+        <!-- frange douce -->
+        <path d="M48 92 C52 52 80 40 102 42 C128 44 150 60 152 92 C140 70 120 62 100 64 C82 64 62 72 48 92Z" fill="#e6e1dc"/>
+        <!-- sourcils -->
+        <g class="brow" stroke="#9c8f86" stroke-width="3.5" stroke-linecap="round" fill="none">
+          <path d="M70 84 Q79 79 88 83"/><path d="M112 83 Q121 79 130 84"/>
+        </g>
+        <!-- yeux -->
+        <g id="eyes" fill="#4a3a31">
+          <ellipse cx="80" cy="99" rx="5" ry="6"/><ellipse cx="120" cy="99" rx="5" ry="6"/>
+        </g>
+        <!-- pattes d'oie souriantes -->
+        <g stroke="#e0b394" stroke-width="2" stroke-linecap="round" fill="none">
+          <path d="M66 100 L61 97"/><path d="M66 104 L61 106"/><path d="M134 100 L139 97"/><path d="M134 104 L139 106"/>
+        </g>
+        <!-- joues -->
+        <ellipse cx="70" cy="120" rx="10" ry="6" fill="#f2a98c" opacity=".55"/>
+        <ellipse cx="130" cy="120" rx="10" ry="6" fill="#f2a98c" opacity=".55"/>
+        <!-- nez -->
+        <path d="M100 104 Q96 116 101 118" stroke="#d9a580" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+        <!-- bouche : sourire + ouverture animée -->
+        <path d="M84 132 Q100 142 116 132" stroke="#a5523c" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <ellipse id="mouth" cx="100" cy="136" rx="10" ry="0.5" fill="#7a3428"/>
+      </g>
+    </svg>
+  </div>
+  <div class="question" id="question">Bonjour ! Je suis là pour vous écouter raconter votre histoire, à votre rythme.</div>
+  <div class="live" id="live"></div>
+
+  <button class="big" id="main">▶ Commencer</button>
+
+  <div class="row">
+    <button class="small" id="repeat">🔁 Répéter</button>
+    <button class="small" id="back">⬅ Question d'avant</button>
+    <button class="small" id="skip">⏭ Passer</button>
+  </div>
+
+  <details>
+    <summary>Écrire au lieu de parler</summary>
+    <textarea id="typed" rows="3" placeholder="Tapez votre réponse ici…"></textarea>
+    <div class="row"><button class="small" id="sendTyped">Envoyer ma réponse</button></div>
+  </details>
+
+  <details>
+    <summary>Réglages de la voix</summary>
+    <p style="font-size:18px;color:var(--soft)">Une voix naturelle passe par un service payant, avec votre propre clé. La clé reste dans ce navigateur, sur cet ordinateur.</p>
+    <label style="font-size:19px">Voix
+      <select id="vProvider" class="small" style="width:100%">
+        <option value="browser">Voix de l'ordinateur (gratuite)</option>
+        <option value="elevenlabs">ElevenLabs (la plus naturelle)</option>
+        <option value="openai">OpenAI (moins chère)</option>
+      </select></label>
+    <input id="vKey" type="password" class="small" style="width:100%;margin-top:10px" placeholder="Clé API" autocomplete="off">
+    <select id="vVoiceSel" class="small" style="width:100%;margin-top:10px;display:none"></select>
+    <input id="vVoice" class="small" style="width:100%;margin-top:10px" placeholder="Identifiant de voix (facultatif)">
+    <label style="display:block;font-size:19px;margin-top:10px"><input type="checkbox" id="avatarOn" checked> Afficher le visage animé</label>
+    <div class="row">
+      <button class="small" id="vSave">Enregistrer</button>
+      <button class="small" id="vTest">Écouter un essai</button>
+    </div>
+    <p id="voiceStatus" style="font-size:18px;color:var(--soft)"></p>
+  </details>
+
+  <details>
+    <summary>Voir la conversation et l'enregistrer</summary>
+    <div class="row">
+      <button class="small" id="dlTxt">Télécharger (.txt)</button>
+      <button class="small" id="dlJson">Télécharger (.json)</button>
+      <button class="small" id="reset">Tout recommencer</button>
+    </div>
+    <div class="log" id="log"></div>
+  </details>
+</main>
+
+<script>
+/* ---------- Schéma chronologique [HYPOTHÈSE : chapitres et questions à revoir avec vous] ---------- */
+const CHAPTERS = [
+  { title: "Faisons connaissance", qs: [
+    "Pour commencer, comment aimez-vous qu'on vous appelle ?",
+    "Racontez-moi où et quand vous avez vu le jour, {nom}.",
+  ]},
+  { title: "L'enfance", qs: [
+    "Parlez-moi de vos parents. Comment étaient-ils ?",
+    "Aviez-vous des frères et sœurs ? Comment vous entendiez-vous ?",
+    "À quoi ressemblait la maison de votre enfance ?",
+    "Quel est votre plus ancien souvenir ?",
+    "Comment se passait l'école pour vous ?",
+    "À quoi jouiez-vous quand vous étiez enfant ?",
+  ]},
+  { title: "La jeunesse", qs: [
+    "Comment s'est passée votre adolescence ?",
+    "Qui étaient vos amis à cette époque ?",
+    "Qu'est-ce que vous rêviez de faire plus tard ?",
+  ]},
+  { title: "La vie d'adulte", qs: [
+    "Quel a été votre premier travail ?",
+    "Comment avez-vous gagné votre vie au fil des années ?",
+    "Racontez-moi comment vous avez rencontré la personne qui a partagé votre vie, si vous le souhaitez.",
+  ]},
+  { title: "La famille", qs: [
+    "Avez-vous eu des enfants ? Que pouvez-vous me dire sur eux ?",
+    "Quels moments en famille vous ont le plus marqué ?",
+  ]},
+  { title: "Les grandes étapes", qs: [
+    "Quels événements de l'époque ont marqué votre vie ?",
+    "Y a-t-il eu un moment difficile qui vous a fait grandir ?",
+    "De quoi tirez-vous le plus de fierté ?",
+  ]},
+  { title: "Aujourd'hui et la transmission", qs: [
+    "Comment se passent vos journées aujourd'hui ?",
+    "Quels conseils aimeriez-vous transmettre à vos petits-enfants ?",
+    "Y a-t-il quelque chose que vous aimeriez ajouter à votre histoire ?",
+  ]},
+];
+const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(q => ({ chapter: c.title, ci, q })));
+
+const ACKS = ["Merci, c'est très beau.", "Quel joli souvenir.", "Merci de me raconter cela.",
+  "C'est passionnant.", "Je vous écoute avec plaisir.", "Merci, je note tout précieusement."];
+const RELANCES = ["Pouvez-vous m'en dire un peu plus ?", "Qu'avez-vous ressenti à ce moment-là ?",
+  "Vous souvenez-vous d'un détail, une odeur, un lieu, une personne ?", "Comment cela s'est-il passé ensuite ?"];
+const SHORT_WORDS = 12;   // [HYPOTHÈSE] en dessous de 12 mots, on relance une fois
+const SILENCE_MS = 5000;  // [HYPOTHÈSE] 5 s de silence = fin de la réponse
+
+/* ---------- État (sauvegardé dans le navigateur) ---------- */
+const KEY = "storytell-proto-v1";
+let st = load() || { idx: 0, nom: "", relanced: false, log: [], started: false };
+function load(){ try { return JSON.parse(localStorage.getItem(KEY)); } catch(e){ return null; } }
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch(e){} }
+
+const $ = id => document.getElementById(id);
+const fill = s => s.replace("{nom}", st.nom || "").replace(/ ,/g, ",").replace(/\s+\?/, " ?");
+
+/* ---------- Voix ---------- */
+let voice = null;
+function pickVoice(){
+  const vs = speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("fr"));
+  // Préférence pour les voix « naturelles » quand elles existent
+  const pref = ["Natural", "Online", "Google", "Amélie", "Audrey", "Thomas", "Aurélie", "Marie"];
+  voice = vs.find(v => pref.some(p => v.name.includes(p))) || vs.find(v => v.lang === "fr-FR") || vs[0] || null;
+}
+if ("speechSynthesis" in window){ pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+function speakBrowser(text){
+  return new Promise(res => {
+    if (!("speechSynthesis" in window)) return res();
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "fr-FR"; if (voice) u.voice = voice;
+    u.rate = 0.9; u.pitch = 1.0;           // [HYPOTHÈSE] débit un peu plus lent pour les aînés
+    u.onstart = () => avatarTalk("fake");
+    u.onboundary = () => { fakeKick = 1; };
+    u.onend = u.onerror = () => { avatarTalk(null); res(); };
+    speechSynthesis.speak(u);
+  });
+}
+
+/* ---------- Voix naturelle (service payant, clé API de l'utilisateur) ---------- */
+const VKEY = "storytell-voix-v1";
+let vcfg = loadVcfg();
+function loadVcfg(){
+  try { return JSON.parse(localStorage.getItem(VKEY)) || {}; } catch(e){ return {}; }
+}
+function saveVcfg(){ try { localStorage.setItem(VKEY, JSON.stringify(vcfg)); } catch(e){} }
+// ElevenLabs gratuit : seules les voix « par défaut » (premade) du compte sont utilisables par l'API.
+// La liste est lue dans le compte ; [HYPOTHÈSE] si elle est illisible, on tente « Rachel », voix par défaut historique.
+const DEFAULT_EL_VOICE = "21m00Tcm4TlvDq8ikWAM";
+const DEFAULT_OAI_VOICE = "coral";
+const OAI_INSTRUCTIONS = "Parle en français de France, d'une voix chaleureuse, douce et posée, avec un débit un peu lent, comme une biographe bienveillante qui s'adresse avec respect à une personne âgée.";
+let currentAudio = null;
+
+async function fetchNaturalAudio(text){
+  if (vcfg.provider === "elevenlabs"){
+    const id = vcfg.voiceId || vcfg.elDefault || DEFAULT_EL_VOICE;
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
+      method: "POST",
+      headers: { "xi-api-key": vcfg.key, "Content-Type": "application/json", "Accept": "audio/mpeg" },
+      body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", language_code: "fr",
+        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 0.92 } })
+    });
+    if (r.status === 402) throw new Error("ElevenLabs : cette voix demande un abonnement payant. Choisissez une voix marquée « gratuite » dans la liste");
+    if (!r.ok) throw new Error("ElevenLabs " + r.status + " " + (await r.text()).slice(0, 200));
+    return r.blob();
+  }
+  if (vcfg.provider === "openai"){
+    const r = await fetch("https://api.openai.com/v1/audio/speech", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + vcfg.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: /^[a-z]+$/.test(vcfg.voiceId || "") ? vcfg.voiceId : DEFAULT_OAI_VOICE,
+        input: text, instructions: OAI_INSTRUCTIONS, response_format: "mp3" })
+    });
+    if (!r.ok) throw new Error("OpenAI " + r.status + " " + (await r.text()).slice(0, 200));
+    return r.blob();
+  }
+  throw new Error("pas de service");
+}
+
+function playBlob(blob){
+  return new Promise(res => {
+    const url = URL.createObjectURL(blob);
+    currentAudio = new Audio(url);
+    const a = currentAudio;
+    a.onended = a.onerror = () => { URL.revokeObjectURL(url); if (currentAudio === a) currentAudio = null; avatarTalk(null); res(); };
+    a.onplay = () => avatarTalk(a);
+    a.play().catch(() => { avatarTalk(null); res(); });
+  });
+}
+
+async function speak(text){
+  if (currentAudio){ currentAudio.pause(); currentAudio = null; avatarTalk(null); }
+  if (vcfg.provider && vcfg.provider !== "browser" && vcfg.key){
+    try { return await playBlob(await fetchNaturalAudio(text)); }
+    catch(e){
+      console.warn(e);
+      $("voiceStatus").textContent = "La voix naturelle ne répond pas (" + e.message + "). J'utilise la voix de l'ordinateur.";
+    }
+  }
+  return speakBrowser(text);
+}
+
+/* ---------- Avatar : bouche synchronisée, clignements, écoute ---------- */
+let talkMode = null, audioCtx = null, analyser = null, fakeKick = 0, mouthLevel = 0;
+const srcCache = new WeakMap();
+function avatarTalk(src){
+  talkMode = null;
+  if (src === "fake"){ talkMode = "fake"; return; }
+  if (src instanceof HTMLMediaElement){
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (!analyser){ analyser = audioCtx.createAnalyser(); analyser.fftSize = 512; analyser.connect(audioCtx.destination); }
+      if (!srcCache.has(src)){ const n = audioCtx.createMediaElementSource(src); n.connect(analyser); srcCache.set(src, n); }
+      talkMode = "audio";
+    } catch(e){ talkMode = "fake"; }
+  }
+}
+const buf = new Uint8Array(512);
+function avatarFrame(t){
+  let target = 0;
+  if (talkMode === "audio" && analyser){
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0; for (let i = 0; i < buf.length; i++){ const v = (buf[i] - 128) / 128; sum += v * v; }
+    target = Math.min(1, Math.sqrt(sum / buf.length) * 6);
+  } else if (talkMode === "fake"){
+    // pas d'accès au son de la voix de l'ordinateur : mouvement de syllabes simulé
+    target = 0.35 + 0.35 * Math.abs(Math.sin(t / 95)) * (0.6 + 0.4 * Math.sin(t / 37)) + fakeKick * 0.3;
+    fakeKick *= 0.9;
+  }
+  mouthLevel += (target - mouthLevel) * 0.35;
+  $("mouth").setAttribute("ry", (0.5 + mouthLevel * 9).toFixed(2));
+  requestAnimationFrame(avatarFrame);
+}
+requestAnimationFrame(avatarFrame);
+(function blink(){
+  const eyes = $("eyes").children;
+  for (const e of eyes) e.setAttribute("ry", "0.8");
+  setTimeout(() => { for (const e of eyes) e.setAttribute("ry", "6"); }, 130);
+  setTimeout(blink, 2500 + Math.random() * 3500);
+})();
+function avatarState(){ $("avatar").classList.toggle("listening", listening); }
+
+/* ---------- Reconnaissance vocale ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, finalText = "", silenceTimer = null;
+if (!SR) $("warn").innerHTML = '<div class="warn">Ce navigateur ne reconnaît pas la voix. Utilisez Chrome, Edge ou Safari, ou écrivez vos réponses avec « Écrire au lieu de parler ».</div>';
+
+// Une seule session de reconnaissance reste ouverte pendant toute la visite :
+// le navigateur ne demande l'autorisation du micro qu'une fois (au lieu d'à chaque question).
+// Pendant que Storytell parle, ce qui est entendu est ignoré.
+let engineOn = false, acceptAt = 0;
+function ensureEngine(){
+  if (!SR || engineOn) return;
+  rec = new SR(); rec.lang = "fr-FR"; rec.continuous = true; rec.interimResults = true;
+  rec.onresult = e => {
+    if (!listening || Date.now() < acceptAt) return;     // Storytell parle : on n'écoute pas
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++){
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) finalText += t + " "; else interim += t;
+    }
+    $("live").textContent = (finalText + interim).trim() || "Je vous écoute…";
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(stopListening, SILENCE_MS);
+  };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed"){
+      engineOn = false; $("live").textContent = "Le micro est bloqué. Autorisez-le dans le navigateur.";
+    }
+  };
+  rec.onend = () => { if (engineOn){ try { rec.start(); } catch(err){ engineOn = false; } } }; // Chrome coupe parfois tout seul
+  engineOn = true;
+  try { rec.start(); } catch(err){}
+}
+function startListening(){
+  if (!SR) return;
+  ensureEngine();
+  finalText = ""; $("live").textContent = "Je vous écoute…";
+  acceptAt = Date.now() + 400;   // laisse passer l'écho de la voix de Storytell
+  listening = true; setButton();
+}
+function stopListening(){
+  clearTimeout(silenceTimer);
+  if (!listening) return;
+  listening = false;
+  setButton();
+  const text = finalText.trim(); finalText = "";
+  if (text) handleAnswer(text); else $("live").textContent = "Je n'ai rien entendu. Appuyez pour parler.";
+}
+
+/* ---------- Déroulé de la conversation ---------- */
+function current(){ return FLAT[st.idx]; }
+function addLog(who, text, extra = {}){ st.log.push({ who, text, chapter: current()?.chapter || "", at: new Date().toISOString(), ...extra }); save(); renderLog(); }
+
+async function ask(text, opts = {}){
+  $("question").textContent = text;
+  $("chap").textContent = current() ? `Chapitre : ${current().chapter} · question ${st.idx + 1} sur ${FLAT.length}` : "";
+  if (!opts.noLog) addLog("agent", text);
+  setButton(true);
+  await speak(text);
+  setButton();
+  if (SR && opts.listen !== false) startListening();
+}
+
+function askCurrent(prefix = ""){
+  if (st.idx >= FLAT.length) return finish();
+  const q = fill(current().q);
+  const newChap = st.idx === 0 || FLAT[st.idx - 1].ci !== current().ci;
+  const intro = newChap && st.idx > 0 ? `Parlons maintenant de : ${current().chapter.toLowerCase()}. ` : "";
+  ask((prefix ? prefix + " " : "") + intro + q);
+}
+
+function handleAnswer(text){
+  $("live").textContent = "";
+  const t = text.toLowerCase();
+  // Commandes vocales simples
+  if (/^(répète|répétez|pardon|comment)\b/.test(t)) return ask($("question").textContent, { noLog: true });
+  if (/(question (d'avant|précédente)|revenir en arrière|retour en arrière)/.test(t)) return goBack();
+  if (/^(passe|passons|je ne sais pas|je préfère ne pas)/.test(t)) return skip();
+
+  addLog("senior", text, { question: fill(current().q) });
+  if (st.idx === 0 && !st.nom) st.nom = extractName(text);
+
+  const words = text.split(/\s+/).length;
+  if (words < SHORT_WORDS && !st.relanced && current().ci > 0){
+    st.relanced = true; save();
+    return ask(RELANCES[Math.floor(Math.random() * RELANCES.length)]);
+  }
+  st.relanced = false; st.idx++; save();
+  askCurrent(ACKS[Math.floor(Math.random() * ACKS.length)]);
+}
+
+function extractName(text){
+  // [HYPOTHÈSE] extraction naïve : « appelez-moi Jeanne », « je m'appelle Paul Martin », sinon la réponse entière
+  const m = text.match(/(?:appelez[- ]moi|appelle|c'est|suis)\s+(.+)$/i);
+  return (m ? m[1] : text).replace(/[.!]/g, "").split(/\s+/).slice(0, 3).join(" ");
+}
+
+function goBack(){ stopSilently(); st.relanced = false; st.idx = Math.max(0, st.idx - 1); save(); askCurrent("D'accord, revenons à la question d'avant."); }
+function skip(){ stopSilently(); st.relanced = false; st.idx++; save(); askCurrent("Pas de souci, passons à la suite."); }
+function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; finalText = ""; clearTimeout(silenceTimer); setButton(); }
+
+function finish(){
+  $("chap").textContent = "Fin de l'entretien";
+  ask(`Merci infiniment${st.nom ? ", " + st.nom : ""}. Votre histoire est enregistrée. Nous pourrons la reprendre quand vous voudrez.`, { listen: false });
+}
+
+/* ---------- Interface ---------- */
+function setButton(speaking){
+  const b = $("main");
+  b.classList.toggle("listening", listening); avatarState();
+  b.disabled = !!speaking;
+  if (!st.started) b.textContent = "▶ Commencer";
+  else if (speaking) b.textContent = "… je parle";
+  else if (listening) b.textContent = "✔ J'ai fini de répondre";
+  else if (st.idx >= FLAT.length) b.textContent = "Entretien terminé";
+  else b.textContent = "🎤 Appuyez pour parler";
+}
+
+$("main").onclick = () => {
+  if (!st.started){
+    st.started = true; save(); ensureEngine();
+    const resume = st.log.length > 0;
+    return resume ? askCurrent(`Re-bonjour${st.nom ? " " + st.nom : ""} ! Reprenons où nous en étions.`)
+                  : askCurrent("Bonjour ! Je suis ravie de vous écouter. Prenez tout votre temps, il n'y a pas de mauvaise réponse.");
+  }
+  if (listening) stopListening(); else if (st.idx < FLAT.length) startListening();
+};
+$("repeat").onclick = () => { stopSilently(); ask($("question").textContent, { noLog: true }); };
+$("back").onclick = goBack;
+$("skip").onclick = skip;
+$("sendTyped").onclick = () => { const v = $("typed").value.trim(); if (!v) return; $("typed").value = ""; stopSilently(); if (!st.started){ st.started = true; } handleAnswer(v); };
+$("reset").onclick = () => { if (confirm("Effacer toute la conversation ?")){ localStorage.removeItem(KEY); location.reload(); } };
+
+function renderLog(){
+  $("log").innerHTML = st.log.map(l =>
+    `<p class="${l.who === "agent" ? "a" : ""}"><b>${l.who === "agent" ? "Storytell" : (st.nom || "Vous")} :</b> ${escapeHtml(l.text)}</p>`).join("");
+}
+function escapeHtml(s){ return s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
+
+function download(name, content, type){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name; a.click();
+}
+$("dlTxt").onclick = () => {
+  let chap = "", out = `Histoire de ${st.nom || "…"} — transcription Storytell\n`;
+  for (const l of st.log){
+    if (l.chapter !== chap){ chap = l.chapter; out += `\n== ${chap} ==\n`; }
+    out += `${l.who === "agent" ? "Storytell" : (st.nom || "Senior")} : ${l.text}\n`;
+  }
+  download("storytell-transcription.txt", out, "text/plain;charset=utf-8");
+};
+$("dlJson").onclick = () => download("storytell-transcription.json", JSON.stringify(st, null, 2), "application/json");
+
+
+/* ---------- Réglages de la voix ---------- */
+$("vProvider").value = vcfg.provider || "browser";
+$("vKey").value = vcfg.key || "";
+$("vVoice").value = vcfg.voiceId || "";
+$("avatarOn").checked = vcfg.avatar !== false;
+$("avatar").classList.toggle("hidden", vcfg.avatar === false);
+$("avatarOn").onchange = () => { vcfg.avatar = $("avatarOn").checked; saveVcfg(); $("avatar").classList.toggle("hidden", !vcfg.avatar); };
+
+async function loadElVoices(){
+  const sel = $("vVoiceSel");
+  if ($("vProvider").value !== "elevenlabs" || !$("vKey").value.trim()){ sel.style.display = "none"; $("vVoice").style.display = ""; return; }
+  try {
+    const r = await fetch("https://api.elevenlabs.io/v1/voices", { headers: { "xi-api-key": $("vKey").value.trim() } });
+    if (!r.ok) throw new Error(r.status);
+    const vs = (await r.json()).voices || [];
+    const free = v => ["premade", "cloned", "generated"].includes(v.category);
+    vs.sort((a, b) => free(b) - free(a));
+    sel.innerHTML = vs.map(v => `<option value="${v.voice_id}" ${free(v) ? "" : "disabled"}>${escapeHtml(v.name)}${free(v) ? " (gratuite)" : " (abonnement payant)"}</option>`).join("");
+    const firstFree = vs.find(free);
+    vcfg.elDefault = firstFree ? firstFree.voice_id : "";
+    const keep = vs.find(v => v.voice_id === vcfg.voiceId && free(v));
+    sel.value = keep ? keep.voice_id : (vcfg.elDefault || "");
+    sel.style.display = ""; $("vVoice").style.display = "none";
+  } catch(e){
+    // clé sans droit de lecture des voix : on garde le champ libre
+    sel.style.display = "none"; $("vVoice").style.display = "";
+  }
+}
+$("vVoiceSel").onchange = () => { $("vVoice").value = $("vVoiceSel").value; $("vSave").onclick(); };
+function refreshVoiceStatus(){
+  const p = vcfg.provider || "browser";
+  $("voiceStatus").textContent = p === "browser" ? "Voix actuelle : celle de l'ordinateur."
+    : (vcfg.key ? `Voix actuelle : ${p === "elevenlabs" ? "ElevenLabs" : "OpenAI"}.` : "Ajoutez une clé API pour activer la voix naturelle.");
+}
+$("vSave").onclick = () => {
+  const sel = $("vVoiceSel");
+  const voiceId = sel.style.display !== "none" ? sel.value : $("vVoice").value.trim();
+  vcfg = { ...vcfg, provider: $("vProvider").value, key: $("vKey").value.trim(), voiceId };
+  saveVcfg(); refreshVoiceStatus();
+};
+$("vTest").onclick = () => { $("vSave").onclick(); speak("Bonjour, je suis très heureuse de faire votre connaissance. Racontez-moi votre histoire, à votre rythme."); };
+refreshVoiceStatus();
+$("vProvider").addEventListener("change", loadElVoices);
+$("vKey").addEventListener("change", loadElVoices);
+loadElVoices();
+
+// Au chargement : reprise possible
+st.started = false; renderLog(); setButton();
+if (st.log.length) $("question").textContent = "Bon retour ! Appuyez sur le bouton pour reprendre votre histoire.";
+</script>
+</body>
+</html>
