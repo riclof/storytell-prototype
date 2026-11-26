@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v0.4 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v0.5 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
   - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
   - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
     sinon synthèse vocale du navigateur (meilleure voix française disponible).
@@ -271,14 +271,26 @@ async function fetchNaturalAudio(text){
   throw new Error("pas de service");
 }
 
+// Un seul lecteur audio, réutilisé : sur iPhone il doit être « débloqué » une fois par un toucher.
+const sharedAudio = new Audio();
+sharedAudio.setAttribute("playsinline", "");
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+let unlocked = false;
+function unlockAudio(){
+  if (unlocked) return; unlocked = true;
+  try { sharedAudio.src = SILENT_WAV; sharedAudio.play().catch(() => {}); } catch(e){}
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch(e){}
+  try { if ("speechSynthesis" in window){ const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } } catch(e){}
+}
 function playBlob(blob){
   return new Promise(res => {
     const url = URL.createObjectURL(blob);
-    currentAudio = new Audio(url);
-    const a = currentAudio;
-    a.onended = a.onerror = () => { URL.revokeObjectURL(url); if (currentAudio === a) currentAudio = null; avatarTalk(null); res(); };
+    const a = sharedAudio; currentAudio = a;
+    const done = () => { a.onended = a.onerror = a.onpause = null; URL.revokeObjectURL(url); if (currentAudio === a) currentAudio = null; avatarTalk(null); res(); };
+    a.onended = a.onerror = done;
     a.onplay = () => avatarTalk(a);
-    a.play().catch(() => { avatarTalk(null); res(); });
+    a.src = url;
+    a.play().catch(done);
   });
 }
 
@@ -301,6 +313,8 @@ function avatarTalk(src){
   talkMode = null;
   if (src === "fake"){ talkMode = "fake"; return; }
   if (src instanceof HTMLMediaElement){
+    // Sur iPhone, faire passer le son par l'analyseur peut le rendre muet : bouche simulée
+    if (typeof IOS !== "undefined" && IOS){ talkMode = "fake"; return; }
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === "suspended") audioCtx.resume();
@@ -338,7 +352,13 @@ function avatarState(){ $("avatar").classList.toggle("listening", listening); }
 /* ---------- Reconnaissance vocale ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, finalText = "", silenceTimer = null;
-if (!SR) $("warn").innerHTML = '<div class="warn">Ce navigateur ne reconnaît pas la voix. Utilisez Chrome, Edge ou Safari, ou écrivez vos réponses avec « Écrire au lieu de parler ».</div>';
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const IOS_HELP = "Sur iPhone : utilisez Safari, puis activez Siri (Réglages › Siri) et la dictée (Réglages › Général › Clavier › Activer la dictée). En attendant, vous pouvez écrire ou dicter vos réponses avec le micro du clavier, dans « Écrire au lieu de parler ».";
+function showVoiceHelp(msg){
+  $("warn").innerHTML = '<div class="warn">' + msg + '</div>';
+  const d = $("typed").closest("details"); if (d) d.open = true;
+}
+if (!SR) showVoiceHelp(IOS ? IOS_HELP : "Ce navigateur ne reconnaît pas la voix. Utilisez Chrome, Edge ou Safari, ou écrivez vos réponses avec « Écrire au lieu de parler ».");
 
 // Une seule session de reconnaissance reste ouverte pendant toute la visite :
 // le navigateur ne demande l'autorisation du micro qu'une fois (au lieu d'à chaque question).
@@ -367,8 +387,49 @@ function ensureEngine(){
   engineOn = true;
   try { rec.start(); } catch(err){}
 }
-function startListening(){
+// iPhone / iPad : le micro ne peut pas rester ouvert (il rend la voix de Storytell très faible)
+// et la reconnaissance continue y est instable. On ouvre donc une session neuve à chaque réponse.
+let iosRec = null, iosTries = 0;
+function startIos(fromTap){
+  try { iosRec && iosRec.abort(); } catch(e){}
+  const r = new SR(); iosRec = r; rec = r;
+  r.lang = "fr-FR"; r.continuous = true; r.interimResults = true;
+  let base = "";   // texte déjà validé lors d'une session précédente du même tour
+  r.onresult = e => {
+    if (iosRec !== r || !listening) return;
+    let txt = "";
+    for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + " ";
+    finalText = (base + " " + txt).trim() + " ";
+    $("live").textContent = finalText.trim() || "Je vous écoute…";
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(stopListening, SILENCE_MS);
+  };
+  r.onerror = e => {
+    if (iosRec !== r) return;
+    if (e.error === "service-not-allowed"){ listening = false; setButton(); showVoiceHelp(IOS_HELP); }
+    else if (e.error === "not-allowed"){
+      listening = false; setButton();
+      if (fromTap) showVoiceHelp("Le micro est refusé. Autorisez-le pour ce site dans Réglages › Safari › Micro. " + IOS_HELP);
+      else $("live").textContent = "Appuyez sur le bouton vert pour répondre.";
+    }
+  };
+  r.onend = () => {
+    if (iosRec !== r || !listening) return;
+    // Safari coupe après un court silence : on relance pour laisser le temps de réfléchir
+    if (iosTries++ < 3){ try { base = finalText; r.start(); return; } catch(e){} }
+    stopListening();
+  };
+  try { r.start(); } catch(e){ listening = false; setButton(); $("live").textContent = "Appuyez sur le bouton pour répondre."; }
+}
+function stopIos(){ const r = iosRec; iosRec = null; try { r && r.abort(); } catch(e){} }
+
+function startListening(fromTap){
   if (!SR) return;
+  if (IOS){
+    finalText = ""; iosTries = 0; $("live").textContent = "Je vous écoute…";
+    listening = true; setButton(); startIos(fromTap);
+    return;
+  }
   ensureEngine();
   finalText = ""; $("live").textContent = "Je vous écoute…";
   acceptAt = Date.now() + 400;   // laisse passer l'écho de la voix de Storytell
@@ -377,7 +438,7 @@ function startListening(){
 function stopListening(){
   clearTimeout(silenceTimer);
   if (!listening) return;
-  listening = false;
+  listening = false; if (IOS) stopIos();
   setButton();
   const text = finalText.trim(); finalText = "";
   if (text) handleAnswer(text); else $("live").textContent = "Je n'ai rien entendu. Appuyez pour parler.";
@@ -433,7 +494,7 @@ function extractName(text){
 
 function goBack(){ stopSilently(); st.relanced = false; st.idx = Math.max(0, st.idx - 1); save(); askCurrent("D'accord, revenons à la question d'avant."); }
 function skip(){ stopSilently(); st.relanced = false; st.idx++; save(); askCurrent("Pas de souci, passons à la suite."); }
-function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; finalText = ""; clearTimeout(silenceTimer); setButton(); }
+function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
 
 function finish(){
   $("chap").textContent = "Fin de l'entretien";
@@ -454,14 +515,15 @@ function setButton(speaking){
 
 $("main").onclick = () => {
   if (!st.started){
-    st.started = true; save(); ensureEngine();
+    st.started = true; save(); unlockAudio(); if (!IOS) ensureEngine();
     const resume = st.log.length > 0;
     return resume ? askCurrent(`Re-bonjour${st.nom ? " " + st.nom : ""} ! Reprenons où nous en étions.`)
                   : askCurrent("Bonjour ! Je suis ravie de vous écouter. Prenez tout votre temps, il n'y a pas de mauvaise réponse.");
   }
-  if (listening) stopListening(); else if (st.idx < FLAT.length) startListening();
+  unlockAudio();
+  if (listening) stopListening(); else if (st.idx < FLAT.length) startListening(true);
 };
-$("repeat").onclick = () => { stopSilently(); ask($("question").textContent, { noLog: true }); };
+$("repeat").onclick = () => { unlockAudio(); stopSilently(); ask($("question").textContent, { noLog: true }); };
 $("back").onclick = goBack;
 $("skip").onclick = skip;
 $("sendTyped").onclick = () => { const v = $("typed").value.trim(); if (!v) return; $("typed").value = ""; stopSilently(); if (!st.started){ st.started = true; } handleAnswer(v); };
@@ -529,7 +591,7 @@ $("vSave").onclick = () => {
   vcfg = { ...vcfg, provider: $("vProvider").value, key: $("vKey").value.trim(), voiceId };
   saveVcfg(); refreshVoiceStatus();
 };
-$("vTest").onclick = () => { $("vSave").onclick(); speak("Bonjour, je suis très heureuse de faire votre connaissance. Racontez-moi votre histoire, à votre rythme."); };
+$("vTest").onclick = () => { unlockAudio(); $("vSave").onclick(); speak("Bonjour, je suis très heureuse de faire votre connaissance. Racontez-moi votre histoire, à votre rythme."); };
 refreshVoiceStatus();
 $("vProvider").addEventListener("change", loadElVoices);
 $("vKey").addEventListener("change", loadElVoices);
