@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v0.7 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v0.8 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
   - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
   - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
     sinon synthèse vocale du navigateur (meilleure voix française disponible).
@@ -157,46 +157,126 @@
 </main>
 
 <script>
-/* ---------- Schéma chronologique [HYPOTHÈSE : chapitres et questions à revoir avec vous] ---------- */
+/* ---------- Schéma chronologique [HYPOTHÈSE : chapitres et questions à revoir avec vous] ----------
+   v0.8 : enrichi avec les idées d'un livre de questions familial (reformulées pour l'oral, au vouvoiement).
+   qs = questions principales (le fil) ; pistes = idées de relance que Storytell peut piocher dans le chapitre. */
 const CHAPTERS = [
   { title: "Faisons connaissance", qs: [
     "Pour commencer, comment aimez-vous qu'on vous appelle ?",
     "Racontez-moi où et quand vous avez vu le jour, {nom}.",
+    "Savez-vous pourquoi vos parents vous ont donné ce prénom ?",
+  ], pistes: []},
+  { title: "Les racines de la famille", qs: [
+    "Parlons de vos grands-parents. Que faisaient-ils, et quel souvenir gardez-vous d'eux ?",
+    "Racontait-on dans la famille des histoires sur vos ancêtres, ou sur l'endroit d'où venait la famille ?",
+  ], pistes: [
+    "Les voyiez-vous souvent ? Qu'aimiez-vous faire avec eux, ou chez eux ?",
+    "Vous ont-ils appris quelque chose qui vous est resté ?",
+    "Avez-vous connu vos arrière-grands-parents, ou entendu parler d'eux ?",
   ]},
   { title: "L'enfance", qs: [
-    "Parlez-moi de vos parents. Comment étaient-ils ?",
+    "Parlez-moi de vos parents. Quel était leur métier, et quel caractère avaient-ils ?",
     "Aviez-vous des frères et sœurs ? Comment vous entendiez-vous ?",
     "À quoi ressemblait la maison de votre enfance ?",
     "Quel est votre plus ancien souvenir ?",
-    "Comment se passait l'école pour vous ?",
-    "À quoi jouiez-vous quand vous étiez enfant ?",
+    "À quoi jouiez-vous, à la maison ou dans la cour de récréation ?",
+    "Quelle est la plus grosse bêtise que vous ayez faite enfant ?",
+    "Comment se passaient les fêtes de famille chez vous ? Y avait-il des traditions ?",
+    "Que faisiez-vous pendant les vacances ?",
+  ], pistes: [
+    "Comment vos parents vous décrivaient-ils quand vous étiez enfant ?",
+    "Vous donnait-on un surnom ? D'où venait-il ?",
+    "Y avait-il des animaux à la maison ?",
+    "Aidiez-vous beaucoup à la maison ? Quelles étaient vos tâches ?",
+    "Et quand vous faisiez des bêtises, comment vous punissait-on ?",
+    "Quel était votre plat préféré ? Et celui que vous ne pouviez pas avaler ?",
+    "De quel anniversaire gardez-vous le plus beau souvenir ?",
+    "Quel est le souvenir le plus drôle de votre enfance ?",
+    "Aviez-vous un livre préféré, une histoire qu'on vous lisait ?",
+  ]},
+  { title: "L'école", qs: [
+    "Comment se passait l'école pour vous ? Aimiez-vous y aller ?",
+    "Un maître ou un professeur vous a-t-il marqué ?",
+    "Enfant, quel métier rêviez-vous de faire plus tard ?",
+  ], pistes: [
+    "Quelles matières aimiez-vous, et lesquelles vous ennuyaient ?",
+    "Y avait-il des matières ou des habitudes d'école qui n'existent plus aujourd'hui ?",
+    "Qui étaient vos camarades ? En avez-vous gardé certains ?",
   ]},
   { title: "La jeunesse", qs: [
     "Comment s'est passée votre adolescence ?",
-    "Qui étaient vos amis à cette époque ?",
-    "Qu'est-ce que vous rêviez de faire plus tard ?",
+    "Qui étaient vos meilleurs amis à cette époque ? Que faisiez-vous ensemble ?",
+    "Quelle musique, quels chanteurs, quels films aimiez-vous quand vous étiez jeune ?",
+    "Racontez-moi votre permis de conduire, ou votre première voiture.",
+  ], pistes: [
+    "Sortiez-vous beaucoup ? Où alliez-vous danser ou vous retrouver ?",
+    "Avez-vous participé à des concours ou à des compétitions ?",
+    "Quel est votre plus beau souvenir de jeunesse ?",
   ]},
   { title: "La vie d'adulte", qs: [
     "Quel a été votre premier travail ?",
-    "Comment avez-vous gagné votre vie au fil des années ?",
+    "Quels métiers avez-vous exercés au fil des années ? Les aimiez-vous ?",
+    "Jeune adulte, qu'est-ce que vous saviez particulièrement bien faire ?",
     "Racontez-moi comment vous avez rencontré la personne qui a partagé votre vie, si vous le souhaitez.",
+    "Comment avez-vous su que cette relation était vraiment spéciale ?",
+    "Et votre mariage, comment s'est-il passé ?",
+    "Où avez-vous vécu au fil de votre vie ?",
+    "Avez-vous fait de grands voyages ? Lequel vous a le plus marqué ?",
+  ], pistes: [
+    "Si c'était à refaire, choisiriez-vous le même métier ?",
+    "Quels principes reçus de vos parents ont guidé votre vie d'adulte ?",
+    "Comment s'est passée la demande en mariage ?",
+    "Êtes-vous partis en voyage de noces ?",
+    "Comment faisiez-vous pour concilier le travail et la vie de famille ?",
   ]},
   { title: "La famille", qs: [
     "Avez-vous eu des enfants ? Que pouvez-vous me dire sur eux ?",
-    "Quels moments en famille vous ont le plus marqué ?",
+    "Comment avez-vous réagi en apprenant que vous alliez devenir parent ?",
+    "Comment avez-vous choisi les prénoms de vos enfants ?",
+    "Quels sont vos plus beaux souvenirs avec vos enfants ?",
+    "Et devenir grand-parent, qu'est-ce que cela vous a fait ?",
+    "Qu'aimez-vous faire avec vos petits-enfants ?",
+  ], pistes: [
+    "Qu'est-ce qui a été le plus difficile, ou le plus fatigant, en tant que parent ?",
+    "Quelle a été la plus grosse bêtise de vos enfants ?",
+    "Y a-t-il quelque chose que vous aviez vécu enfant et que vous vous étiez promis de ne pas faire vivre à vos enfants ?",
+    "Qu'aimez-vous le plus dans votre rôle de parent, ou de grand-parent ?",
+    "Retrouvez-vous chez vos petits-enfants des choses qui vous ressemblent ?",
+    "Quel est votre plus beau souvenir avec vos petits-enfants ?",
   ]},
   { title: "Les grandes étapes", qs: [
     "Quels événements de l'époque ont marqué votre vie ?",
-    "Y a-t-il eu un moment difficile qui vous a fait grandir ?",
+    "Avez-vous traversé une période difficile ? Comment y avez-vous fait face ?",
+    "Le monde a beaucoup changé depuis votre naissance. Qu'est-ce qui vous a le plus surpris ?",
+    "Qui ont été vos modèles, les personnes qui ont compté pour vous comme exemples ?",
     "De quoi tirez-vous le plus de fierté ?",
+  ], pistes: [
+    "Quelle invention a le plus changé votre vie de tous les jours ?",
+    "Quel est le plus beau cadeau que vous ayez reçu ?",
+    "Quelles expériences ont fait de vous la personne que vous êtes aujourd'hui ?",
+    "Y a-t-il des choses que vous auriez aimé faire autrement ?",
+    "À quoi auriez-vous aimé consacrer plus de temps, ou moins de temps ?",
   ]},
   { title: "Aujourd'hui et la transmission", qs: [
-    "Comment se passent vos journées aujourd'hui ?",
-    "Quels conseils aimeriez-vous transmettre à vos petits-enfants ?",
-    "Y a-t-il quelque chose que vous aimeriez ajouter à votre histoire ?",
+    "Comment se passent vos journées aujourd'hui ? Avez-vous vos petits rituels ?",
+    "Comment avez-vous vécu le passage à la retraite ?",
+    "De tous les endroits où vous avez vécu, lequel avez-vous préféré, et pourquoi ?",
+    "Quels rêves avez-vous réalisés ? Et y a-t-il quelque chose que vous aimeriez encore faire ?",
+    "Avez-vous une recette ou une astuce de famille que vous aimeriez transmettre ?",
+    "Quelles sont les valeurs les plus importantes pour vous ?",
+    "Quels conseils aimeriez-vous donner à vos petits-enfants ?",
+    "De quoi aimeriez-vous que l'on se souvienne à votre sujet ?",
+    "Y a-t-il quelque chose que vos proches ne savent pas encore sur vous ?",
+    "Pour finir, y a-t-il quelque chose que vous aimeriez ajouter à votre histoire ?",
+  ], pistes: [
+    "Quelles sont vos occupations préférées en ce moment ?",
+    "Qui sont aujourd'hui les personnes dont vous vous sentez le plus proche ?",
+    "Si vous deviez décrire votre famille en trois mots, lesquels choisiriez-vous ?",
+    "Y a-t-il quelque chose que vous aimeriez encore apprendre ?",
+    "Quels livres, quels films ou quelles chansons aimeriez-vous faire découvrir à vos petits-enfants ?",
   ]},
 ];
-const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(q => ({ chapter: c.title, ci, q })));
+const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(q => ({ chapter: c.title, ci, q, pistes: c.pistes || [] })));
 
 const ACKS = ["Merci, c'est très beau.", "Quel joli souvenir.", "Merci de me raconter cela.",
   "C'est passionnant.", "Je vous écoute avec plaisir.", "Merci, je note tout précieusement."];
@@ -537,6 +617,10 @@ function localFollowUp(text){
   if (event && !year && !has("date")){ mark("date"); return "Vous vous souvenez à peu près de l'année, ou de l'âge que vous aviez ?"; }
   if (words >= 8 && !feeling && !has("ressenti")){ mark("ressenti"); return "Et comment vous sentiez-vous à ce moment-là ?"; }
   if (words < SHORT_WORDS && !has("plus")){ mark("plus"); return pick(RELANCES); }
+  // Une piste du chapitre pas encore posée (idées tirées du livre de questions familial)
+  st.pistesUsed = st.pistesUsed || {};
+  const piste = (current().pistes || []).find(p => !st.pistesUsed[p]);
+  if (piste && !has("piste")){ mark("piste"); st.pistesUsed[piste] = 1; return `${pick(["Merci.", "Je vois.", "C'est précieux."])} ${piste}`; }
   if (!has("detail")){ mark("detail"); return "Y a-t-il un détail qui vous revient, une odeur, un bruit, un visage ?"; }
   return null;
 }
@@ -569,6 +653,7 @@ Prénom ou nom d'usage : ${st.nom || "inconnu"}
 Chapitre en cours : ${cur.chapter}
 Question du thème en cours : ${fill(cur.q)}
 Échanges déjà faits sur ce thème : ${st.followups}
+Pistes de relance possibles pour ce chapitre (à reformuler, seulement si elles prolongent naturellement ce qui vient d'être dit, et jamais si la personne y a déjà répondu) : ${cur.pistes.length ? cur.pistes.join(" | ") : "aucune"}
 Thème suivant : ${next ? next.chapter + " : " + fill(next.q) : "aucun, c'est la fin de l'entretien (si vous passez, remerciez chaleureusement)"}`;
   msgs[msgs.length - 1].content += "\n\n" + ctx;
   return msgs;
