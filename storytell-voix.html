@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v0.5 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v0.6 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
   - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
   - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
     sinon synthèse vocale du navigateur (meilleure voix française disponible).
-  - Questions : script chronologique fixe + relances simples (PAS encore d'IA).
+  - Questions : fil chronologique ; à chaque réponse, Claude (clé de l'utilisateur) rebondit et décide quand passer
+    au thème suivant. Sans clé : relances locales (prénoms, dates, ressentis, détails).
   - Transcription : enregistrée dans le navigateur (localStorage) + export .txt / .json.
   HYPOTHÈSES (à valider) : marquées « [HYPOTHÈSE] » ci-dessous.
 -->
@@ -119,7 +120,13 @@
   </details>
 
   <details>
-    <summary>Réglages de la voix</summary>
+    <summary>Réglages de la voix et de l'IA</summary>
+    <p style="font-size:19px;margin-bottom:4px"><b>Conversation intelligente (Claude)</b></p>
+    <p style="font-size:18px;color:var(--soft);margin-top:0">Avec une clé Claude, Storytell rebondit sur chaque réponse (prénoms, lieux, dates, ressentis) avant de passer au thème suivant. Sans clé, il utilise des relances simples.</p>
+    <input id="aiKey" type="password" class="small" style="width:100%" placeholder="Clé API Claude (sk-ant-…)" autocomplete="off">
+    <div class="row"><button class="small" id="aiSave">Enregistrer la clé</button></div>
+    <p id="aiStatus" style="font-size:18px;color:var(--soft)"></p>
+    <p style="font-size:19px;margin-bottom:4px"><b>Voix</b></p>
     <p style="font-size:18px;color:var(--soft)">Une voix naturelle passe par un service payant, avec votre propre clé. La clé reste dans ce navigateur, sur cet ordinateur.</p>
     <label style="font-size:19px">Voix
       <select id="vProvider" class="small" style="width:100%">
@@ -466,24 +473,139 @@ function askCurrent(prefix = ""){
   ask((prefix ? prefix + " " : "") + intro + q);
 }
 
-function handleAnswer(text){
+async function handleAnswer(text){
   $("live").textContent = "";
   const t = text.toLowerCase();
   // Commandes vocales simples
   if (/^(répète|répétez|pardon|comment)\b/.test(t)) return ask($("question").textContent, { noLog: true });
   if (/(question (d'avant|précédente)|revenir en arrière|retour en arrière)/.test(t)) return goBack();
-  if (/^(passe|passons|je ne sais pas|je préfère ne pas)/.test(t)) return skip();
+  if (/^(passe|passons|je préfère ne pas)/.test(t)) return skip();
 
   addLog("senior", text, { question: fill(current().q) });
   if (st.idx === 0 && !st.nom) st.nom = extractName(text);
+  st.followups = (st.followups || 0) + 1;   // nombre d'échanges sur ce thème
 
-  const words = text.split(/\s+/).length;
-  if (words < SHORT_WORDS && !st.relanced && current().ci > 0){
-    st.relanced = true; save();
-    return ask(RELANCES[Math.floor(Math.random() * RELANCES.length)]);
+  // 1) Avec une clé Claude : l'IA rebondit sur la réponse
+  if (vcfg.claudeKey){
+    thinking(true);
+    try {
+      const r = await claudeTurn();
+      thinking(false);
+      if (r.prenom && !st.nom) st.nom = r.prenom;
+      if (r.passer_au_theme_suivant){ st.idx++; st.followups = 0; }
+      save();
+      if (st.idx >= FLAT.length) return finish();
+      return ask(r.reponse);
+    } catch(e){
+      thinking(false); console.warn(e);
+      $("aiStatus").textContent = "L'IA ne répond pas (" + e.message + "). Je continue sans elle.";
+    }
   }
-  st.relanced = false; st.idx++; save();
+  // 2) Sans IA : relances locales tirées de la réponse
+  const f = localFollowUp(text);
+  if (f){ save(); return ask(f); }
+  st.idx++; st.followups = 0; save();
   askCurrent(ACKS[Math.floor(Math.random() * ACKS.length)]);
+}
+
+/* ---------- Relances sans IA (gratuites) [HYPOTHÈSE : règles simples] ---------- */
+function localFollowUp(text){
+  if (current().ci === 0 || st.followups > 2) return null;     // max 2 relances par thème
+  st.asked = st.asked || {};
+  const key = st.idx + ":";
+  const words = text.split(/\s+/).length;
+  const has = k => st.asked[key + k];
+  const mark = k => { st.asked[key + k] = 1; };
+  const STOP = new Set(["Je","J'ai","Il","Elle","Nous","On","Mais","Et","Alors","Oui","Non","C'était","Puis","Mon","Ma","Mes","Le","La","Les","Un","Une","Quand","Après","Avant","Ensuite","Donc","Bon","Ah","Eh","Ça","Ce","Pour","Avec","Dans"]);
+  const names = (text.match(/\b[A-ZÉÈÀÂÎÔÛ][a-zéèêëàâîïôûùç'-]{2,}/g) || []).filter(w => !STOP.has(w));
+  const year = /\b(18|19|20)\d\d\b/.test(text) || /\bans\b/.test(text);
+  const feeling = /(heureu|triste|peur|fier|fière|joie|ému|pleur|ri[rs]?\b|aim|manqu|content|colère|honte)/i.test(text);
+  if (names.length && !has("nom")){ mark("nom"); const n = names[names.length - 1];
+    return `${pick(["Merci.", "C'est intéressant.", "Je vois."])} Vous parlez de ${n}. Pouvez-vous m'en dire un peu plus ?`; }
+  const event = /(quand|ce jour|arriv|parti|né\b|née\b|mari|rencontr|déménag|guerre|naissance|commencé|quitté)/i.test(text);
+  if (event && !year && !has("date")){ mark("date"); return "Vous vous souvenez à peu près de l'année, ou de l'âge que vous aviez ?"; }
+  if (words >= 8 && !feeling && !has("ressenti")){ mark("ressenti"); return "Et comment vous sentiez-vous à ce moment-là ?"; }
+  if (words < SHORT_WORDS && !has("plus")){ mark("plus"); return pick(RELANCES); }
+  if (!has("detail")){ mark("detail"); return "Y a-t-il un détail qui vous revient, une odeur, un bruit, un visage ?"; }
+  return null;
+}
+function pick(a){ return a[Math.floor(Math.random() * a.length)]; }
+
+/* ---------- Conversation avec Claude (clé API de l'utilisateur) ---------- */
+const CLAUDE_MODEL = "claude-opus-5-5";
+const SYSTEM_PROMPT = `Vous êtes Storytell, une biographe chaleureuse qui aide une personne âgée à raconter l'histoire de sa vie, à l'oral, en français. Vos phrases seront lues à voix haute par une synthèse vocale.
+
+Votre rôle à chaque tour : rebondir sur ce que la personne vient de dire, comme le ferait une petite-fille attentive et curieuse.
+- Vouvoyez toujours la personne. Ton doux, respectueux, jamais infantilisant.
+- Commencez souvent par une très courte marque d'écoute qui reprend un élément précis de la réponse (un prénom, un lieu, un objet), puis posez UNE seule question.
+- Vos questions de relance portent sur ce qui vient d'être raconté : demander des précisions (quand, où, qui, comment s'appelait-il), un détail sensoriel, un ressenti, une anecdote, la suite de l'histoire. Ne posez jamais une question à laquelle la personne a déjà répondu.
+- Évitez les enchaînements mécaniques et les formules répétées d'un tour à l'autre.
+- Une réponse vocale courte : 2 phrases maximum, 35 mots maximum, sans liste, sans emoji, sans parenthèses.
+- Si la personne semble émue ou ne souhaite pas en parler, accueillez-le avec délicatesse et proposez de passer à autre chose.
+- Le fil chronologique de l'entretien vous est donné (thème en cours et thème suivant). Explorez le souvenir en cours (en général 2 à 4 relances), puis passez au thème suivant quand le souvenir est bien raconté, que la personne a peu à dire, ou qu'elle s'essouffle. Pour passer, faites une transition naturelle qui reformule la question du thème suivant avec vos mots.
+- Vous n'écrivez pas le livre ici : vous ne faites que converser.`;
+
+function claudeMessages(){
+  const msgs = [{ role: "user", content: "(Début de l'entretien.)" }];
+  for (const l of st.log.slice(-40)){
+    const role = l.who === "agent" ? "assistant" : "user";
+    const last = msgs[msgs.length - 1];
+    if (last.role === role) last.content += "\n" + l.text; else msgs.push({ role, content: l.text });
+  }
+  const cur = current(), next = FLAT[st.idx + 1];
+  const ctx = `[Repère pour Storytell, invisible pour la personne]
+Prénom ou nom d'usage : ${st.nom || "inconnu"}
+Chapitre en cours : ${cur.chapter}
+Question du thème en cours : ${fill(cur.q)}
+Échanges déjà faits sur ce thème : ${st.followups}
+Thème suivant : ${next ? next.chapter + " : " + fill(next.q) : "aucun, c'est la fin de l'entretien (si vous passez, remerciez chaleureusement)"}`;
+  msgs[msgs.length - 1].content += "\n\n" + ctx;
+  return msgs;
+}
+
+async function claudeTurn(){
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": vcfg.claudeKey,
+      "anthropic-version": "2026-10-21",
+      "anthropic-beta": "server-side-fallback-2026-07-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({
+      model: CLAUDE_MODEL,
+      max_tokens: 2000,
+      fallbacks: "default",
+      system: SYSTEM_PROMPT,
+      messages: claudeMessages(),
+      output_config: {
+        effort: "low",
+        format: { type: "json_schema", schema: {
+          type: "object", additionalProperties: false,
+          required: ["reponse", "passer_au_theme_suivant", "prenom"],
+          properties: {
+            reponse: { type: "string", description: "Ce que Storytell dit à voix haute maintenant." },
+            passer_au_theme_suivant: { type: "boolean", description: "true si cette réponse fait la transition vers le thème suivant." },
+            prenom: { type: "string", description: "Le nom d'usage de la personne s'il est connu, sinon chaîne vide." }
+          }
+        }}
+      }
+    })
+  });
+  if (!r.ok) throw new Error("Claude " + r.status + " " + (await r.text()).slice(0, 160));
+  const data = await r.json();
+  if (data.stop_reason === "refusal") throw new Error("réponse refusée");
+  const txt = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+  const out = JSON.parse(txt);
+  if (!out.reponse) throw new Error("réponse vide");
+  return out;
+}
+
+function thinking(on){
+  const b = $("main");
+  b.disabled = on;
+  if (on){ b.textContent = "… je réfléchis"; $("live").textContent = ""; } else setButton();
 }
 
 function extractName(text){
@@ -492,8 +614,8 @@ function extractName(text){
   return (m ? m[1] : text).replace(/[.!]/g, "").split(/\s+/).slice(0, 3).join(" ");
 }
 
-function goBack(){ stopSilently(); st.relanced = false; st.idx = Math.max(0, st.idx - 1); save(); askCurrent("D'accord, revenons à la question d'avant."); }
-function skip(){ stopSilently(); st.relanced = false; st.idx++; save(); askCurrent("Pas de souci, passons à la suite."); }
+function goBack(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx = Math.max(0, st.idx - 1); save(); askCurrent("D'accord, revenons à la question d'avant."); }
+function skip(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx++; save(); askCurrent("Pas de souci, passons à la suite."); }
 function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
 
 function finish(){
@@ -593,6 +715,10 @@ $("vSave").onclick = () => {
 };
 $("vTest").onclick = () => { unlockAudio(); $("vSave").onclick(); speak("Bonjour, je suis très heureuse de faire votre connaissance. Racontez-moi votre histoire, à votre rythme."); };
 refreshVoiceStatus();
+$("aiKey").value = vcfg.claudeKey || "";
+function refreshAiStatus(){ $("aiStatus").textContent = vcfg.claudeKey ? "Conversation intelligente activée." : "Conversation intelligente désactivée (relances simples)."; }
+$("aiSave").onclick = () => { vcfg.claudeKey = $("aiKey").value.trim(); saveVcfg(); refreshAiStatus(); };
+refreshAiStatus();
 $("vProvider").addEventListener("change", loadElVoices);
 $("vKey").addEventListener("change", loadElVoices);
 loadElVoices();
