@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v0.6 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v0.7 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
   - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
   - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
     sinon synthèse vocale du navigateur (meilleure voix française disponible).
@@ -370,14 +370,15 @@ if (!SR) showVoiceHelp(IOS ? IOS_HELP : "Ce navigateur ne reconnaît pas la voix
 // Une seule session de reconnaissance reste ouverte pendant toute la visite :
 // le navigateur ne demande l'autorisation du micro qu'une fois (au lieu d'à chaque question).
 // Pendant que Storytell parle, ce qui est entendu est ignoré.
-let engineOn = false, acceptAt = 0;
+let engineOn = false, acceptAt = 0, ignoreUpTo = 0;
 function ensureEngine(){
   if (!SR || engineOn) return;
   rec = new SR(); rec.lang = "fr-FR"; rec.continuous = true; rec.interimResults = true;
   rec.onresult = e => {
-    if (!listening || Date.now() < acceptAt) return;     // Storytell parle : on n'écoute pas
+    // Storytell parle : on n'écoute pas, et tout résultat commencé pendant ce temps sera ignoré
+    if (!listening || Date.now() < acceptAt){ ignoreUpTo = e.results.length; return; }
     let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++){
+    for (let i = Math.max(e.resultIndex, ignoreUpTo); i < e.results.length; i++){
       const t = e.results[i][0].transcript;
       if (e.results[i].isFinal) finalText += t + " "; else interim += t;
     }
@@ -390,7 +391,7 @@ function ensureEngine(){
       engineOn = false; $("live").textContent = "Le micro est bloqué. Autorisez-le dans le navigateur.";
     }
   };
-  rec.onend = () => { if (engineOn){ try { rec.start(); } catch(err){ engineOn = false; } } }; // Chrome coupe parfois tout seul
+  rec.onend = () => { ignoreUpTo = 0; if (engineOn){ try { rec.start(); } catch(err){ engineOn = false; } } }; // Chrome coupe parfois tout seul
   engineOn = true;
   try { rec.start(); } catch(err){}
 }
@@ -473,8 +474,18 @@ function askCurrent(prefix = ""){
   ask((prefix ? prefix + " " : "") + intro + q);
 }
 
-async function handleAnswer(text){
+function isEcho(text){
+  const last = [...st.log].reverse().find(l => l.who === "agent");
+  if (!last) return false;
+  const norm = x => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(w => w.length > 2);
+  const said = new Set(norm(last.text)), heard = norm(text);
+  if (heard.length < 2) return false;
+  return heard.filter(w => said.has(w)).length / heard.length >= 0.7;
+}
+
+async function handleAnswer(text, typed){
   $("live").textContent = "";
+  if (!typed && isEcho(text)){ $("live").textContent = "Appuyez sur le bouton pour répondre."; return; }
   const t = text.toLowerCase();
   // Commandes vocales simples
   if (/^(répète|répétez|pardon|comment)\b/.test(t)) return ask($("question").textContent, { noLog: true });
@@ -491,7 +502,7 @@ async function handleAnswer(text){
     try {
       const r = await claudeTurn();
       thinking(false);
-      if (r.prenom && !st.nom) st.nom = r.prenom;
+      if (r.prenom && plausibleName(r.prenom)) st.nom = r.prenom;
       if (r.passer_au_theme_suivant){ st.idx++; st.followups = 0; }
       save();
       if (st.idx >= FLAT.length) return finish();
@@ -609,10 +620,15 @@ function thinking(on){
 }
 
 function extractName(text){
-  // [HYPOTHÈSE] extraction naïve : « appelez-moi Jeanne », « je m'appelle Paul Martin », sinon la réponse entière
-  const m = text.match(/(?:appelez[- ]moi|appelle|c'est|suis)\s+(.+)$/i);
-  return (m ? m[1] : text).replace(/[.!]/g, "").split(/\s+/).slice(0, 3).join(" ");
+  // « appelez-moi Jeanne », « je m'appelle Paul Martin », ou une réponse très courte (« Jeanne »)
+  const m = text.match(/(?:appelez[- ]moi|m'appelle|appelle|c'est|suis)\s+(.+)$/i);
+  const cand = (m ? m[1] : text).replace(/[.!?,;:]/g, "").trim().split(/\s+/).slice(0, 3).join(" ");
+  if (!m && text.trim().split(/\s+/).length > 3) return "";
+  return plausibleName(cand) ? cand : "";
 }
+// Refuse les « prénoms » qui sont en fait des phrases (ex. écho de la voix de Storytell)
+const NOT_NAME = /\b(bonjour|re-bonjour|reprenons|reprendre|nous|vous|je|où|en|étions|merci|oui|non|question|parlons|appelez|comment|histoire|storytell)\b/i;
+function plausibleName(n){ return !!n && n.length <= 40 && n.split(/\s+/).length <= 3 && !NOT_NAME.test(n); }
 
 function goBack(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx = Math.max(0, st.idx - 1); save(); askCurrent("D'accord, revenons à la question d'avant."); }
 function skip(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx++; save(); askCurrent("Pas de souci, passons à la suite."); }
@@ -648,7 +664,7 @@ $("main").onclick = () => {
 $("repeat").onclick = () => { unlockAudio(); stopSilently(); ask($("question").textContent, { noLog: true }); };
 $("back").onclick = goBack;
 $("skip").onclick = skip;
-$("sendTyped").onclick = () => { const v = $("typed").value.trim(); if (!v) return; $("typed").value = ""; stopSilently(); if (!st.started){ st.started = true; } handleAnswer(v); };
+$("sendTyped").onclick = () => { const v = $("typed").value.trim(); if (!v) return; $("typed").value = ""; stopSilently(); if (!st.started){ st.started = true; } handleAnswer(v, true); };
 $("reset").onclick = () => { if (confirm("Effacer toute la conversation ?")){ localStorage.removeItem(KEY); location.reload(); } };
 
 function renderLog(){
@@ -723,7 +739,8 @@ $("vProvider").addEventListener("change", loadElVoices);
 $("vKey").addEventListener("change", loadElVoices);
 loadElVoices();
 
-// Au chargement : reprise possible
+// Au chargement : reprise possible (et nettoyage d'un prénom mal compris auparavant)
+if (st.nom && !plausibleName(st.nom)){ st.nom = ""; save(); }
 st.started = false; renderLog(); setButton();
 if (st.log.length) $("question").textContent = "Bon retour ! Appuyez sur le bouton pour reprendre votre histoire.";
 </script>
