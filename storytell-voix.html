@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v0.8 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v0.9 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
   - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
   - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
     sinon synthèse vocale du navigateur (meilleure voix française disponible).
@@ -112,6 +112,9 @@
     <button class="small" id="back">⬅ Question d'avant</button>
     <button class="small" id="skip">⏭ Passer</button>
   </div>
+  <div class="row">
+    <button class="small" id="secret">🔒 Ne pas mettre ma dernière réponse dans le livre</button>
+  </div>
 
   <details>
     <summary>Écrire au lieu de parler</summary>
@@ -159,6 +162,9 @@
 <script>
 /* ---------- Schéma chronologique [HYPOTHÈSE : chapitres et questions à revoir avec vous] ----------
    v0.8 : enrichi avec les idées d'un livre de questions familial (reformulées pour l'oral, au vouvoiement).
+   v0.9 : ordre plus chronologique (départ de la maison, permis dans la vie d'adulte, retraite avant le regard
+   sur la vie), doublon « lieu préféré » retiré, questions sur conjoint / enfants / petits-enfants posées
+   seulement si elles s'appliquent (gate = question qui ouvre le sujet, si = ne poser que si le sujet existe).
    qs = questions principales (le fil) ; pistes = idées de relance que Storytell peut piocher dans le chapitre. */
 const CHAPTERS = [
   { title: "Faisons connaissance", qs: [
@@ -207,7 +213,7 @@ const CHAPTERS = [
     "Comment s'est passée votre adolescence ?",
     "Qui étaient vos meilleurs amis à cette époque ? Que faisiez-vous ensemble ?",
     "Quelle musique, quels chanteurs, quels films aimiez-vous quand vous étiez jeune ?",
-    "Racontez-moi votre permis de conduire, ou votre première voiture.",
+    "À quel moment avez-vous quitté la maison de vos parents, et pour aller où ?",
   ], pistes: [
     "Sortiez-vous beaucoup ? Où alliez-vous danser ou vous retrouver ?",
     "Avez-vous participé à des concours ou à des compétitions ?",
@@ -217,66 +223,83 @@ const CHAPTERS = [
     "Quel a été votre premier travail ?",
     "Quels métiers avez-vous exercés au fil des années ? Les aimiez-vous ?",
     "Jeune adulte, qu'est-ce que vous saviez particulièrement bien faire ?",
-    "Racontez-moi comment vous avez rencontré la personne qui a partagé votre vie, si vous le souhaitez.",
-    "Comment avez-vous su que cette relation était vraiment spéciale ?",
-    "Et votre mariage, comment s'est-il passé ?",
+    "Racontez-moi votre permis de conduire, ou votre première voiture.",
+    { q: "Avez-vous partagé votre vie avec quelqu'un ? Si vous le souhaitez, racontez-moi votre rencontre.", gate: "conjoint" },
+    { q: "Comment avez-vous su que cette relation était vraiment spéciale ?", si: "conjoint" },
+    { q: "Vous êtes-vous mariés ? Racontez-moi ce jour-là.", si: "conjoint" },
     "Où avez-vous vécu au fil de votre vie ?",
     "Avez-vous fait de grands voyages ? Lequel vous a le plus marqué ?",
   ], pistes: [
     "Si c'était à refaire, choisiriez-vous le même métier ?",
     "Quels principes reçus de vos parents ont guidé votre vie d'adulte ?",
-    "Comment s'est passée la demande en mariage ?",
-    "Êtes-vous partis en voyage de noces ?",
+    "De tous les endroits où vous avez vécu, lequel avez-vous préféré, et pourquoi ?",
+    { q: "Comment s'est passée la demande en mariage ?", si: "conjoint" },
+    { q: "Êtes-vous partis en voyage de noces ?", si: "conjoint" },
     "Comment faisiez-vous pour concilier le travail et la vie de famille ?",
   ]},
   { title: "La famille", qs: [
-    "Avez-vous eu des enfants ? Que pouvez-vous me dire sur eux ?",
-    "Comment avez-vous réagi en apprenant que vous alliez devenir parent ?",
-    "Comment avez-vous choisi les prénoms de vos enfants ?",
-    "Quels sont vos plus beaux souvenirs avec vos enfants ?",
-    "Et devenir grand-parent, qu'est-ce que cela vous a fait ?",
-    "Qu'aimez-vous faire avec vos petits-enfants ?",
+    { q: "Avez-vous eu des enfants ? Que pouvez-vous me dire sur eux ?", gate: "enfants" },
+    { q: "Comment avez-vous réagi en apprenant que vous alliez devenir parent ?", si: "enfants" },
+    { q: "Comment avez-vous choisi les prénoms de vos enfants ?", si: "enfants" },
+    { q: "Quels sont vos plus beaux souvenirs avec vos enfants ?", si: "enfants" },
+    { q: "Avez-vous des petits-enfants ? Qu'est-ce que cela vous a fait de devenir grand-parent ?", gate: "petitsEnfants", si: "enfants" },
+    { q: "Qu'aimez-vous faire avec vos petits-enfants ?", si: "petitsEnfants" },
+    { q: "Qui sont les personnes qui ont compté pour vous comme une famille : neveux, nièces, filleuls, amis ?", si: "!enfants" },
   ], pistes: [
-    "Qu'est-ce qui a été le plus difficile, ou le plus fatigant, en tant que parent ?",
-    "Quelle a été la plus grosse bêtise de vos enfants ?",
-    "Y a-t-il quelque chose que vous aviez vécu enfant et que vous vous étiez promis de ne pas faire vivre à vos enfants ?",
-    "Qu'aimez-vous le plus dans votre rôle de parent, ou de grand-parent ?",
-    "Retrouvez-vous chez vos petits-enfants des choses qui vous ressemblent ?",
-    "Quel est votre plus beau souvenir avec vos petits-enfants ?",
+    { q: "Qu'est-ce qui a été le plus difficile, ou le plus fatigant, en tant que parent ?", si: "enfants" },
+    { q: "Quelle a été la plus grosse bêtise de vos enfants ?", si: "enfants" },
+    { q: "Y a-t-il quelque chose que vous aviez vécu enfant et que vous vous étiez promis de ne pas faire vivre à vos enfants ?", si: "enfants" },
+    { q: "Qu'aimez-vous le plus dans votre rôle de parent, ou de grand-parent ?", si: "enfants" },
+    { q: "Retrouvez-vous chez vos petits-enfants des choses qui vous ressemblent ?", si: "petitsEnfants" },
+    { q: "Quel est votre plus beau souvenir avec vos petits-enfants ?", si: "petitsEnfants" },
   ]},
-  { title: "Les grandes étapes", qs: [
+  { title: "La retraite et aujourd'hui", qs: [
+    "Comment avez-vous vécu le passage à la retraite ?",
+    "Comment se passent vos journées aujourd'hui ? Avez-vous vos petits rituels ?",
+    "Le monde a beaucoup changé depuis votre naissance. Qu'est-ce qui vous a le plus surpris ?",
+  ], pistes: [
+    "Quelles sont vos occupations préférées en ce moment ?",
+    "Qui sont aujourd'hui les personnes dont vous vous sentez le plus proche ?",
+    "Quelle invention a le plus changé votre vie de tous les jours ?",
+    "Y a-t-il quelque chose que vous aimeriez encore apprendre ?",
+  ]},
+  { title: "Regards sur votre vie", qs: [
     "Quels événements de l'époque ont marqué votre vie ?",
     "Avez-vous traversé une période difficile ? Comment y avez-vous fait face ?",
-    "Le monde a beaucoup changé depuis votre naissance. Qu'est-ce qui vous a le plus surpris ?",
     "Qui ont été vos modèles, les personnes qui ont compté pour vous comme exemples ?",
     "De quoi tirez-vous le plus de fierté ?",
+    "Quels rêves avez-vous réalisés ? Et y a-t-il quelque chose que vous aimeriez encore faire ?",
   ], pistes: [
-    "Quelle invention a le plus changé votre vie de tous les jours ?",
     "Quel est le plus beau cadeau que vous ayez reçu ?",
     "Quelles expériences ont fait de vous la personne que vous êtes aujourd'hui ?",
     "Y a-t-il des choses que vous auriez aimé faire autrement ?",
     "À quoi auriez-vous aimé consacrer plus de temps, ou moins de temps ?",
   ]},
-  { title: "Aujourd'hui et la transmission", qs: [
-    "Comment se passent vos journées aujourd'hui ? Avez-vous vos petits rituels ?",
-    "Comment avez-vous vécu le passage à la retraite ?",
-    "De tous les endroits où vous avez vécu, lequel avez-vous préféré, et pourquoi ?",
-    "Quels rêves avez-vous réalisés ? Et y a-t-il quelque chose que vous aimeriez encore faire ?",
+  { title: "Ce que vous voulez transmettre", qs: [
     "Avez-vous une recette ou une astuce de famille que vous aimeriez transmettre ?",
     "Quelles sont les valeurs les plus importantes pour vous ?",
-    "Quels conseils aimeriez-vous donner à vos petits-enfants ?",
+    { q: "Quels conseils aimeriez-vous donner à vos petits-enfants ?", si: "petitsEnfants" },
+    { q: "Quels conseils aimeriez-vous donner aux plus jeunes de votre famille ?", si: "!petitsEnfants" },
     "De quoi aimeriez-vous que l'on se souvienne à votre sujet ?",
     "Y a-t-il quelque chose que vos proches ne savent pas encore sur vous ?",
     "Pour finir, y a-t-il quelque chose que vous aimeriez ajouter à votre histoire ?",
   ], pistes: [
-    "Quelles sont vos occupations préférées en ce moment ?",
-    "Qui sont aujourd'hui les personnes dont vous vous sentez le plus proche ?",
     "Si vous deviez décrire votre famille en trois mots, lesquels choisiriez-vous ?",
-    "Y a-t-il quelque chose que vous aimeriez encore apprendre ?",
-    "Quels livres, quels films ou quelles chansons aimeriez-vous faire découvrir à vos petits-enfants ?",
+    "Quels livres, quels films ou quelles chansons aimeriez-vous faire découvrir à ceux qui vous suivent ?",
   ]},
 ];
-const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(q => ({ chapter: c.title, ci, q, pistes: c.pistes || [] })));
+const norm = x => (typeof x === "string" ? { q: x } : x);
+const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(x => ({ chapter: c.title, ci, ...norm(x), pistes: (c.pistes || []).map(norm) })));
+
+/* Questions qui s'appliquent à la personne : profil.conjoint / enfants / petitsEnfants = false quand elle a dit non. */
+function applies(item){
+  if (!item || !item.si) return true;
+  const neg = item.si.startsWith("!"), k = item.si.replace("!", "");
+  const v = (st.profil || {})[k];
+  return neg ? v === false : v !== false;
+}
+function nextIdx(from){ let i = from; while (i < FLAT.length && !applies(FLAT[i])) i++; return i; }
+function prevIdx(from){ let i = from; while (i > 0 && !applies(FLAT[i])) i--; return Math.max(0, i); }
 
 const ACKS = ["Merci, c'est très beau.", "Quel joli souvenir.", "Merci de me raconter cela.",
   "C'est passionnant.", "Je vous écoute avec plaisir.", "Merci, je note tout précieusement."];
@@ -535,10 +558,17 @@ function stopListening(){
 /* ---------- Déroulé de la conversation ---------- */
 function current(){ return FLAT[st.idx]; }
 function addLog(who, text, extra = {}){ st.log.push({ who, text, chapter: current()?.chapter || "", at: new Date().toISOString(), ...extra }); save(); renderLog(); }
+function advance(){ st.idx = nextIdx(st.idx + 1); st.followups = 0; st.qtext = current()?.q || ""; }
+function setProfil(k, v){
+  st.profil = st.profil || {};
+  st.profil[k] = v;
+  if (k === "enfants" && v === false) st.profil.petitsEnfants = false;
+}
 
 async function ask(text, opts = {}){
   $("question").textContent = text;
-  $("chap").textContent = current() ? `Chapitre : ${current().chapter} · question ${st.idx + 1} sur ${FLAT.length}` : "";
+  const total = FLAT.filter(applies).length, k = FLAT.slice(0, st.idx + 1).filter(applies).length;
+  $("chap").textContent = current() ? `Chapitre : ${current().chapter} · question ${k} sur ${total}` : "";
   if (!opts.noLog) addLog("agent", text);
   setButton(true);
   await speak(text);
@@ -547,34 +577,64 @@ async function ask(text, opts = {}){
 }
 
 function askCurrent(prefix = ""){
+  st.idx = nextIdx(st.idx); st.qtext = current()?.q || ""; save();
   if (st.idx >= FLAT.length) return finish();
   const q = fill(current().q);
-  const newChap = st.idx === 0 || FLAT[st.idx - 1].ci !== current().ci;
-  const intro = newChap && st.idx > 0 ? `Parlons maintenant de : ${current().chapter.toLowerCase()}. ` : "";
+  const prev = FLAT.slice(0, st.idx).filter(applies).pop();
+  const newChap = st.idx > 0 && (!prev || prev.ci !== current().ci);
+  const intro = newChap ? `Parlons maintenant de : ${current().chapter.toLowerCase()}. ` : "";
   ask((prefix ? prefix + " " : "") + intro + q);
 }
 
 function isEcho(text){
   const last = [...st.log].reverse().find(l => l.who === "agent");
   if (!last) return false;
-  const norm = x => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(w => w.length > 2);
+  const norm = x => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(w => w.length > 2);
   const said = new Set(norm(last.text)), heard = norm(text);
   if (heard.length < 2) return false;
   return heard.filter(w => said.has(w)).length / heard.length >= 0.7;
 }
 
+/* ---------- Ce que la personne exprime (confidentialité, refus, deuil, « je vous l'ai dit ») ---------- */
+const RE_PRIVE = /(ne (le |les )?(mettez|mets|marquez|notez|écrivez|écris|gardez|enregistrez)( surtout| jamais)? pas (ça|cela|ceci|ce passage|ce que je (viens de dire|vous dis))|pas dans le livre|hors du livre|que ça reste entre nous|ça reste entre nous|entre nous,? hein|c'est confidentiel|je ne veux pas que (mes |ma |mon |personne|ça|cela)[^.?!]{0,40}(lise|lisent|sache|sachent|livre))/i;
+const RE_REFUS = /(^(je (préfère|prefere) (ne pas|pas|garder)|je ne veux pas (en )?parler|je n'ai pas envie d'en parler|pas envie d'en parler|non merci)|je (préfère|prefere) garder (ça|cela) pour moi|je garde (ça|cela) pour moi|je (préfère|prefere) ne pas en parler)/i;
+const RE_DEJA = /(je vous l'ai (déjà )?dit|je l'ai déjà dit|comme je vous (l'ai dit|le disais|disais)|on en a déjà parlé|j'en ai déjà parlé|vous me l'avez déjà demandé)/i;
+const RE_DOULEUR = /(je n'aime pas (trop |beaucoup )?en parler|c'est (trop )?dur d'en parler|je (préfère|prefere) ne pas en parler)/i;
+const RE_DEUIL = /(\bmort\b|\bmorte\b|décéd|disparu|nous a quitté|\bcancer|maladie|s'est noyé|enterrement|\bveuf\b|\bveuve\b|deuil|fausse couche)/i;
+const RE_PROCHE = /(mon mari|ma femme|mon épouse|mon époux|mon compagnon|ma compagne|mon fils|ma fille|mon frère|ma sœur|mon père|ma mère|mon ami|mon amie|mon enfant|notre enfant|elle est partie|il est parti|ensemble)/i;
+const RE_NON = /(^(non\b|jamais\b|hélas,? non|malheureusement,? non|pas encore|nous n'avons pas eu|je n'ai pas eu|je n'en ai pas|je ne me suis jamais mari)|pas eu d'enfant|pas d'enfant|pas de petits-enfants|jamais mari|toujours vécu seul|rest(é|ée) célibataire)/i;
+const ACKS_DOUX = ["Merci de m'avoir confié cela.", "Je vous remercie de ce partage.", "Merci, je mesure ce que cela représente."];
+const PRIVE_TXT = "[Passage confidentiel retiré à la demande de la personne : il n'apparaîtra ni dans le livre ni dans les exports.]";
+
+// Remplace les n dernières réponses de la personne : le texte n'est plus gardé nulle part (écran, mémoire, exports, IA).
+function makePrivate(n){
+  let c = 0;
+  for (let i = st.log.length - 1; i >= 0 && c < n; i--)
+    if (st.log[i].who === "senior"){
+      const l = st.log[i];
+      // les faits tirés de ce passage quittent aussi la fiche
+      if (l.faits && st.faits) st.faits = st.faits.filter(f => !l.faits.includes(f));
+      l.text = PRIVE_TXT; l.prive = true; delete l.faits; c++;
+    }
+  save(); renderLog();
+}
+
 async function handleAnswer(text, typed){
   $("live").textContent = "";
   if (!typed && isEcho(text)){ $("live").textContent = "Appuyez sur le bouton pour répondre."; return; }
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().trim();
+  const nWords = t.split(/\s+/).filter(Boolean).length;
   // Commandes vocales simples
-  if (/^(répète|répétez|pardon|comment)\b/.test(t)) return ask($("question").textContent, { noLog: true });
+  if (/^(répète|répétez|pardon|comment)\b/.test(t) && nWords < 5) return ask($("question").textContent, { noLog: true });
   if (/(question (d'avant|précédente)|revenir en arrière|retour en arrière)/.test(t)) return goBack();
-  if (/^(passe|passons|je préfère ne pas)/.test(t)) return skip();
+  if (/^(passe|passons)\b/.test(t) && nWords < 6) return skip();
 
   addLog("senior", text, { question: fill(current().q) });
   if (st.idx === 0 && !st.nom) st.nom = extractName(text);
   st.followups = (st.followups || 0) + 1;   // nombre d'échanges sur ce thème
+  // Confidentialité, dans les deux modes : retirée tout de suite, avant même d'appeler l'IA
+  const prive = RE_PRIVE.test(text);
+  if (prive) makePrivate(nWords < 15 ? 2 : 1);
 
   // 1) Avec une clé Claude : l'IA rebondit sur la réponse
   if (vcfg.claudeKey){
@@ -583,7 +643,15 @@ async function handleAnswer(text, typed){
       const r = await claudeTurn();
       thinking(false);
       if (r.prenom && plausibleName(r.prenom)) st.nom = r.prenom;
-      if (r.passer_au_theme_suivant){ st.idx++; st.followups = 0; }
+      addFacts(r.faits_nouveaux);
+      if (!prive && r.confidentiel === "derniere_reponse") makePrivate(1);
+      if (!prive && r.confidentiel === "deux_dernieres_reponses") makePrivate(2);
+      if (r.sans_conjoint) setProfil("conjoint", false);
+      if (r.sans_enfants) setProfil("enfants", false);
+      if (r.sans_petits_enfants) setProfil("petitsEnfants", false);
+      const g = current().gate;
+      if (g && st.profil?.[g] !== false) setProfil(g, true);
+      if (r.passer_au_theme_suivant) advance();
       save();
       if (st.idx >= FLAT.length) return finish();
       return ask(r.reponse);
@@ -592,36 +660,117 @@ async function handleAnswer(text, typed){
       $("aiStatus").textContent = "L'IA ne répond pas (" + e.message + "). Je continue sans elle.";
     }
   }
-  // 2) Sans IA : relances locales tirées de la réponse
+  // 2) Sans IA : règles simples
+  if (prive){ advance(); save(); return askCurrent("C'est entendu, cela restera entre nous et n'apparaîtra pas dans le livre."); }
+  if (RE_REFUS.test(t) && nWords < 15){ advance(); save(); return askCurrent("Bien sûr, c'est votre jardin secret. Passons à la suite."); }
+  const g = current().gate;
+  if (g){
+    if (RE_NON.test(t)){ setProfil(g, false); advance(); save(); return askCurrent("Je comprends, merci."); }
+    setProfil(g, true);
+  }
+  if (RE_DEJA.test(t)){ advance(); save(); return askCurrent("C'est vrai, vous me l'avez dit, pardon."); }
   const f = localFollowUp(text);
   if (f){ save(); return ask(f); }
-  st.idx++; st.followups = 0; save();
-  askCurrent(ACKS[Math.floor(Math.random() * ACKS.length)]);
+  const soft = st.douleur; st.douleur = false;
+  const short = text.split(/\s+/).filter(Boolean).length < 6;
+  advance(); save();
+  askCurrent(pick(soft ? ACKS_DOUX : short ? ["D'accord.", "Très bien.", "Entendu."] : ACKS));
+}
+
+/* ---------- Fiche des faits clés (mémoire de tout l'entretien, remplie par l'IA) ---------- */
+function addFacts(list){
+  if (!Array.isArray(list)) return;
+  const lastS = [...st.log].reverse().find(l => l.who === "senior");
+  if (lastS && lastS.prive) return;            // rien n'est retenu d'un passage confidentiel
+  st.faits = st.faits || [];
+  const added = [];
+  const seen = new Set(st.faits.map(f => f.toLowerCase()));
+  for (const f of list){
+    const x = String(f || "").trim();
+    if (x && x.length < 200 && !seen.has(x.toLowerCase())){ st.faits.push(x); seen.add(x.toLowerCase()); added.push(x); }
+  }
+  const last = [...st.log].reverse().find(l => l.who === "senior");
+  if (last && !last.prive && added.length) last.faits = (last.faits || []).concat(added);
+  if (st.faits.length > 250) st.faits = st.faits.slice(-250);
 }
 
 /* ---------- Relances sans IA (gratuites) [HYPOTHÈSE : règles simples] ---------- */
+// Questions de réflexion : pas de « quelle année ? » ni de « qu'avez-vous ressenti ? »
+const REFLEXIVE = /(appelle|prénom|valeurs|conseils|recette|souvienne|ajouter|modèles|fierté|rêves|journées|rituels|surpris|ne savent pas|métier rêviez|musique|bien faire|retraite)/i;
+const NAME_STOP = new Set(["Je","J","Il","Elle","Nous","On","Mais","Et","Alors","Oui","Non","Puis","Mon","Ma","Mes","Le","La","Les","Un","Une","Quand","Après","Avant","Ensuite","Donc","Bon","Ah","Eh","Oh","Ça","Ce","Pour","Avec","Dans","Moi","Lui","Eux","Des","Du","De","Au","Aux","Que","Qui","Si","Pas","Plus","Vous","Tu","Monsieur","Madame","Mademoiselle"]);
+const PARTICLES = new Set(["Le","La","De","Du","Des","Saint","Sainte"]);
+const KIN = "grand-mère|grand-père|père|mère|frère|sœur|oncle|tante|cousin|cousine|ami|amie|copain|copine|mari|femme|épouse|époux|fils|fille|voisin|voisine|maître|maîtresse|patron|patronne|parrain|marraine|filleul|filleule|neveu|nièce";
+const RE_KIN = new RegExp(`\\b([Mm]on|[Mm]a|[Mm]es|[Nn]otre|[Nn]os)\\s+(${KIN})\\s+([A-ZÉÈÀÂÎÔÛ][\\p{L}-]+(?:\\s[A-ZÉÈÀÂÎÔÛ][\\p{L}-]+)?)`, "u");
+const RE_TITLE = /\b(monsieur|madame|mademoiselle)\s+((?:Le |La |De |Du )?[A-ZÉÈÀÂÎÔÛ][\p{L}-]+)/iu;
+
+// Noms propres en milieu de phrase (le premier mot d'une phrase prend toujours une majuscule)
+function properNames(text){
+  const out = [];
+  for (const sent of text.split(/(?<=[.!?…:;])\s+/)){
+    const toks = sent.split(/\s+/).map(w => w.replace(/^[«"(]+|[»",.!?…:;)]+$/g, ""));
+    let cur = [];
+    const flush = () => { while (cur.length && PARTICLES.has(cur[cur.length - 1])) cur.pop(); if (cur.length) out.push(cur.join(" ")); cur = []; };
+    for (let i = 1; i < toks.length; i++){
+      const w = toks[i];
+      const cap = /^[A-ZÉÈÀÂÎÔÛ][\p{L}-]+$/u.test(w) && !w.includes("'") && !w.includes("’");
+      if (cap && (PARTICLES.has(w) || !NAME_STOP.has(w))) cur.push(w); else flush();
+    }
+    flush();
+  }
+  return out.filter(n => !PARTICLES.has(n) && !NAME_STOP.has(n));
+}
+function lastAgentText(){ return ([...st.log].reverse().find(l => l.who === "agent") || {}).text || ""; }
+
+function nameFollowUp(text){
+  const agent = lastAgentText();
+  text = text.replace(/«[^»]*»/g, " ").replace(/"[^"]*"/g, " ");   // paroles rapportées : pas des personnes à relancer
+  let m = text.match(RE_KIN);
+  if (m && !agent.includes(m[3])){
+    const poss = /^(mes|nos)$/i.test(m[1]) ? "vos" : "votre";
+    return `Parlez-moi un peu plus de ${poss} ${m[2]} ${m[3]}.`;
+  }
+  m = text.match(RE_TITLE);
+  if (m && !agent.includes(m[2])) return `Parlez-moi un peu plus de ${m[1][0].toUpperCase() + m[1].slice(1).toLowerCase()} ${m[2]}.`;
+  const n = properNames(text).find(x => !agent.includes(x));
+  return n ? `${pick(["Merci.", "Je vois."])} Vous avez mentionné ${n}. Pouvez-vous m'en dire un peu plus ?` : null;
+}
+// Une piste à laquelle la personne a déjà répondu (mots importants déjà prononcés) n'est pas reposée
+function alreadyCovered(q){
+  const said = st.log.filter(l => l.who === "senior").map(l => l.text.toLowerCase()).join(" ");
+  const keys = q.toLowerCase().replace(/[^\p{L}\s-]/gu, " ").split(/\s+/).filter(w => w.length >= 6 && !/^(souvenir|quelque|choses|aujourd|vouliez|aimiez|faisiez|pouvez|comment|quelles?|avez-vous|vous)$/.test(w));
+  return keys.length > 0 && keys.filter(k => said.includes(k)).length / keys.length >= 0.5;
+}
+
 function localFollowUp(text){
-  if (current().ci === 0 || st.followups > 2) return null;     // max 2 relances par thème
+  const cur = current();
+  if (st.idx === 0 || st.followups > 2) return null;          // max 2 relances par thème
+  if (cur.ci === 0 && st.followups > 1) return null;           // une seule dans « Faisons connaissance »
   st.asked = st.asked || {};
   const key = st.idx + ":";
-  const words = text.split(/\s+/).length;
   const has = k => st.asked[key + k];
   const mark = k => { st.asked[key + k] = 1; };
-  const STOP = new Set(["Je","J'ai","Il","Elle","Nous","On","Mais","Et","Alors","Oui","Non","C'était","Puis","Mon","Ma","Mes","Le","La","Les","Un","Une","Quand","Après","Avant","Ensuite","Donc","Bon","Ah","Eh","Ça","Ce","Pour","Avec","Dans"]);
-  const names = (text.match(/\b[A-ZÉÈÀÂÎÔÛ][a-zéèêëàâîïôûùç'-]{2,}/g) || []).filter(w => !STOP.has(w));
-  const year = /\b(18|19|20)\d\d\b/.test(text) || /\bans\b/.test(text);
-  const feeling = /(heureu|triste|peur|fier|fière|joie|ému|pleur|ri[rs]?\b|aim|manqu|content|colère|honte)/i.test(text);
-  if (names.length && !has("nom")){ mark("nom"); const n = names[names.length - 1];
-    return `${pick(["Merci.", "C'est intéressant.", "Je vois."])} Vous parlez de ${n}. Pouvez-vous m'en dire un peu plus ?`; }
-  const event = /(quand|ce jour|arriv|parti|né\b|née\b|mari|rencontr|déménag|guerre|naissance|commencé|quitté)/i.test(text);
-  if (event && !year && !has("date")){ mark("date"); return "Vous vous souvenez à peu près de l'année, ou de l'âge que vous aviez ?"; }
-  if (words >= 8 && !feeling && !has("ressenti")){ mark("ressenti"); return "Et comment vous sentiez-vous à ce moment-là ?"; }
-  if (words < SHORT_WORDS && !has("plus")){ mark("plus"); return pick(RELANCES); }
-  // Une piste du chapitre pas encore posée (idées tirées du livre de questions familial)
+  if (has("stop")) return null;
+  const words = text.split(/\s+/).filter(Boolean).length;
+  const reflexive = REFLEXIVE.test(cur.q);
+  // Souvenir douloureux : on ne creuse pas
+  if (RE_DOULEUR.test(text)){ mark("stop"); st.douleur = true; return null; }
+  if (text.split(/(?<=[.!?…])\s+/).some(x => RE_DEUIL.test(x) && RE_PROCHE.test(x)) || (RE_DEUIL.test(text) && /(elle est partie|il est parti|ans ensemble)/i.test(text))){
+    mark("stop"); st.douleur = true;
+    return "Merci de me confier cela, je sais que ce n'est pas facile. Si vous le souhaitez, racontez-moi un souvenir heureux que vous gardez de cette personne.";
+  }
+  if (words >= 6 && !has("nom")){ const f = nameFollowUp(text); if (f){ mark("nom"); return f; } }
+  const year = /\b(1[89]|20)\d\d\b/.test(text) || /\b(ans|âge)\b/.test(text) || /\ben (quarante|cinquante|soixante|quatre-vingt)/i.test(text);
+  const event = /(arriv|\bparti|\bné\b|\bnée\b|mari[ée]|rencontr|déménag|guerre|naissance|commencé|quitté|entré|embauch)/i.test(text);
+  if (event && !year && !reflexive && !has("date")){ mark("date"); return "Vous vous souvenez à peu près de l'année, ou de l'âge que vous aviez ?"; }
+  const feeling = /(heureu|triste|peur|fier|fière|joie|ému|pleur|\bri[rs]?\b|rires|aim|manqu|content|colère|honte)/i.test(text);
+  const narrative = /\b(j'ai|on a|nous avons|on est|nous sommes|je suis|il a|elle a|ils ont)\b/i.test(text);
+  if (words >= 15 && narrative && !feeling && !reflexive && !has("ressenti")){ mark("ressenti"); return pick(["Et qu'avez-vous ressenti à ce moment-là ?", "Comment avez-vous vécu cela ?"]); }
+  if (words < SHORT_WORDS && !reflexive && !has("plus")){ mark("plus"); return pick(RELANCES); }
+  // Une piste du chapitre pas encore posée, qui s'applique, et pas déjà racontée
   st.pistesUsed = st.pistesUsed || {};
-  const piste = (current().pistes || []).find(p => !st.pistesUsed[p]);
+  const piste = (cur.pistes || []).filter(applies).map(p => p.q).find(p => !st.pistesUsed[p] && !alreadyCovered(p));
   if (piste && !has("piste")){ mark("piste"); st.pistesUsed[piste] = 1; return `${pick(["Merci.", "Je vois.", "C'est précieux."])} ${piste}`; }
-  if (!has("detail")){ mark("detail"); return "Y a-t-il un détail qui vous revient, une odeur, un bruit, un visage ?"; }
+  if (!reflexive && !has("detail")){ mark("detail"); return "Y a-t-il un détail qui vous revient, une odeur, un bruit, un visage ?"; }
   return null;
 }
 function pick(a){ return a[Math.floor(Math.random() * a.length)]; }
@@ -633,11 +782,17 @@ const SYSTEM_PROMPT = `Vous êtes Storytell, une biographe chaleureuse qui aide 
 Votre rôle à chaque tour : rebondir sur ce que la personne vient de dire, comme le ferait une petite-fille attentive et curieuse.
 - Vouvoyez toujours la personne. Ton doux, respectueux, jamais infantilisant.
 - Commencez souvent par une très courte marque d'écoute qui reprend un élément précis de la réponse (un prénom, un lieu, un objet), puis posez UNE seule question.
-- Vos questions de relance portent sur ce qui vient d'être raconté : demander des précisions (quand, où, qui, comment s'appelait-il), un détail sensoriel, un ressenti, une anecdote, la suite de l'histoire. Ne posez jamais une question à laquelle la personne a déjà répondu.
+- Vos questions de relance portent sur ce qui vient d'être raconté : demander des précisions (quand, où, qui, comment s'appelait-il), un détail sensoriel, un ressenti, une anecdote, la suite de l'histoire.
+- Ne posez jamais une question à laquelle la personne a déjà répondu : vérifiez la fiche des faits déjà racontés, qui couvre tout l'entretien. Si la question du thème en cours y est déjà, dites-le avec naturel (« vous m'avez parlé de… ») et creusez un autre aspect, ou passez au thème suivant.
+- Si une réponse contredit la fiche (une date, un âge, une durée, un ordre des événements), demandez gentiment laquelle est la bonne, sans insister ni corriger la personne.
+- Pour un événement sans date, demandez à l'occasion l'année ou l'âge approximatif : le livre suivra l'ordre chronologique.
 - Évitez les enchaînements mécaniques et les formules répétées d'un tour à l'autre.
 - Une réponse vocale courte : 2 phrases maximum, 35 mots maximum, sans liste, sans emoji, sans parenthèses.
-- Si la personne semble émue ou ne souhaite pas en parler, accueillez-le avec délicatesse et proposez de passer à autre chose.
+- Si la personne semble émue, évoque un deuil, ou ne souhaite pas en parler, accueillez-le avec délicatesse, ne creusez pas, et proposez de passer à autre chose. Un refus (« je préfère garder ça pour moi ») se respecte : vous passez au thème suivant.
+- Confidentialité : si la personne demande que quelque chose ne figure pas dans le livre ou reste entre vous, rassurez-la en une phrase (cela n'apparaîtra pas dans le livre), ne reprenez aucun détail de ce passage, ne posez aucune question dessus, et indiquez-le dans le champ confidentiel. Un passage déjà retiré apparaît comme « [Passage confidentiel retiré…] ».
+- Si la personne dit ne pas avoir de conjoint, d'enfants ou de petits-enfants, ne posez aucune question sur ce sujet et cochez le champ correspondant ; le repère vous donne alors la question de remplacement pour la transition.
 - Le fil chronologique de l'entretien vous est donné (thème en cours et thème suivant). Explorez le souvenir en cours (en général 2 à 4 relances), puis passez au thème suivant quand le souvenir est bien raconté, que la personne a peu à dire, ou qu'elle s'essouffle. Pour passer, faites une transition naturelle qui reformule la question du thème suivant avec vos mots.
+- faits_nouveaux : les faits nouveaux et vérifiables de la dernière réponse, en notes très courtes (personnes et liens, lieux, dates, métiers, événements), par exemple « Mariage avec Monique : 20 avril 1963, église Saint-Gohard ». Jamais un fait d'un passage confidentiel. Liste vide s'il n'y a rien de nouveau.
 - Vous n'écrivez pas le livre ici : vous ne faites que converser.`;
 
 function claudeMessages(){
@@ -647,14 +802,27 @@ function claudeMessages(){
     const last = msgs[msgs.length - 1];
     if (last.role === role) last.content += "\n" + l.text; else msgs.push({ role, content: l.text });
   }
-  const cur = current(), next = FLAT[st.idx + 1];
+  const cur = current();
+  const nx = FLAT[nextIdx(st.idx + 1)];
+  let alt = "";
+  if (cur.gate){
+    const save0 = { ...(st.profil || {}) };
+    setProfil(cur.gate, false);
+    const a = FLAT[nextIdx(st.idx + 1)];
+    st.profil = save0;
+    alt = `\nSi la personne vient de dire ne pas avoir ${{ conjoint: "de conjoint", enfants: "d'enfants", petitsEnfants: "de petits-enfants" }[cur.gate]}, le thème suivant devient : ${a ? a.chapter + " : " + fill(a.q) : "aucun, c'est la fin"}`;
+  }
+  const pistes = (cur.pistes || []).filter(applies).map(p => p.q);
+  const faits = (st.faits || []).map(f => "- " + f).join("\n") || "(encore vide)";
   const ctx = `[Repère pour Storytell, invisible pour la personne]
 Prénom ou nom d'usage : ${st.nom || "inconnu"}
+Fiche des faits déjà racontés, sur tout l'entretien :
+${faits}
 Chapitre en cours : ${cur.chapter}
 Question du thème en cours : ${fill(cur.q)}
 Échanges déjà faits sur ce thème : ${st.followups}
-Pistes de relance possibles pour ce chapitre (à reformuler, seulement si elles prolongent naturellement ce qui vient d'être dit, et jamais si la personne y a déjà répondu) : ${cur.pistes.length ? cur.pistes.join(" | ") : "aucune"}
-Thème suivant : ${next ? next.chapter + " : " + fill(next.q) : "aucun, c'est la fin de l'entretien (si vous passez, remerciez chaleureusement)"}`;
+Pistes de relance possibles pour ce chapitre (à reformuler, seulement si elles prolongent naturellement ce qui vient d'être dit, et jamais si la personne y a déjà répondu) : ${pistes.length ? pistes.join(" | ") : "aucune"}
+Thème suivant : ${nx ? nx.chapter + " : " + fill(nx.q) : "aucun, c'est la fin de l'entretien (si vous passez, remerciez chaleureusement)"}${alt}`;
   msgs[msgs.length - 1].content += "\n\n" + ctx;
   return msgs;
 }
@@ -679,11 +847,16 @@ async function claudeTurn(){
         effort: "low",
         format: { type: "json_schema", schema: {
           type: "object", additionalProperties: false,
-          required: ["reponse", "passer_au_theme_suivant", "prenom"],
+          required: ["reponse", "passer_au_theme_suivant", "prenom", "confidentiel", "faits_nouveaux", "sans_conjoint", "sans_enfants", "sans_petits_enfants"],
           properties: {
             reponse: { type: "string", description: "Ce que Storytell dit à voix haute maintenant." },
             passer_au_theme_suivant: { type: "boolean", description: "true si cette réponse fait la transition vers le thème suivant." },
-            prenom: { type: "string", description: "Le nom d'usage de la personne s'il est connu, sinon chaîne vide." }
+            prenom: { type: "string", description: "Le nom d'usage de la personne s'il est connu, sinon chaîne vide." },
+            confidentiel: { type: "string", enum: ["non", "derniere_reponse", "deux_dernieres_reponses"], description: "La personne demande-t-elle que ce passage ne figure pas dans le livre ? deux_dernieres_reponses si sa demande porte sur ce qu'elle a dit juste avant." },
+            faits_nouveaux: { type: "array", items: { type: "string" }, description: "Faits nouveaux de la dernière réponse, en notes courtes." },
+            sans_conjoint: { type: "boolean", description: "true si la personne vient de dire ne pas avoir eu de conjoint." },
+            sans_enfants: { type: "boolean", description: "true si la personne vient de dire ne pas avoir d'enfants." },
+            sans_petits_enfants: { type: "boolean", description: "true si la personne vient de dire ne pas avoir de petits-enfants." }
           }
         }}
       }
@@ -707,7 +880,7 @@ function thinking(on){
 function extractName(text){
   // « appelez-moi Jeanne », « je m'appelle Paul Martin », ou une réponse très courte (« Jeanne »)
   const m = text.match(/(?:appelez[- ]moi|m'appelle|appelle|c'est|suis)\s+(.+)$/i);
-  const cand = (m ? m[1] : text).replace(/[.!?,;:]/g, "").trim().split(/\s+/).slice(0, 3).join(" ");
+  const cand = (m ? m[1] : text).split(/[.!?,;:]/)[0].trim().split(/\s+/).slice(0, 3).join(" ");
   if (!m && text.trim().split(/\s+/).length > 3) return "";
   return plausibleName(cand) ? cand : "";
 }
@@ -715,8 +888,8 @@ function extractName(text){
 const NOT_NAME = /\b(bonjour|re-bonjour|reprenons|reprendre|nous|vous|je|où|en|étions|merci|oui|non|question|parlons|appelez|comment|histoire|storytell)\b/i;
 function plausibleName(n){ return !!n && n.length <= 40 && n.split(/\s+/).length <= 3 && !NOT_NAME.test(n); }
 
-function goBack(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx = Math.max(0, st.idx - 1); save(); askCurrent("D'accord, revenons à la question d'avant."); }
-function skip(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx++; save(); askCurrent("Pas de souci, passons à la suite."); }
+function goBack(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx = prevIdx(Math.max(0, st.idx - 1)); save(); askCurrent("D'accord, revenons à la question d'avant."); }
+function skip(){ stopSilently(); st.relanced = false; advance(); save(); askCurrent("Pas de souci, passons à la suite."); }
 function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
 
 function finish(){
@@ -749,6 +922,11 @@ $("main").onclick = () => {
 $("repeat").onclick = () => { unlockAudio(); stopSilently(); ask($("question").textContent, { noLog: true }); };
 $("back").onclick = goBack;
 $("skip").onclick = skip;
+$("secret").onclick = () => {
+  if (!st.log.some(l => l.who === "senior" && !l.prive)){ $("live").textContent = "Il n'y a pas encore de réponse à retirer."; return; }
+  makePrivate(1);
+  $("live").textContent = "C'est fait : votre dernière réponse est retirée. Elle n'apparaîtra ni dans le livre ni dans la transcription.";
+};
 $("sendTyped").onclick = () => { const v = $("typed").value.trim(); if (!v) return; $("typed").value = ""; stopSilently(); if (!st.started){ st.started = true; } handleAnswer(v, true); };
 $("reset").onclick = () => { if (confirm("Effacer toute la conversation ?")){ localStorage.removeItem(KEY); location.reload(); } };
 
@@ -769,6 +947,7 @@ $("dlTxt").onclick = () => {
     if (l.chapter !== chap){ chap = l.chapter; out += `\n== ${chap} ==\n`; }
     out += `${l.who === "agent" ? "Storytell" : (st.nom || "Senior")} : ${l.text}\n`;
   }
+  if ((st.faits || []).length) out += `\n== Fiche des faits clés ==\n` + st.faits.map(f => "- " + f).join("\n") + "\n";
   download("storytell-transcription.txt", out, "text/plain;charset=utf-8");
 };
 $("dlJson").onclick = () => download("storytell-transcription.json", JSON.stringify(st, null, 2), "application/json");
@@ -826,6 +1005,15 @@ loadElVoices();
 
 // Au chargement : reprise possible (et nettoyage d'un prénom mal compris auparavant)
 if (st.nom && !plausibleName(st.nom)){ st.nom = ""; save(); }
+if (st.log.length && (!st.qtext || FLAT[st.idx]?.q !== st.qtext)){
+  let i = st.qtext ? FLAT.findIndex(x => x.q === st.qtext) : -1;
+  if (i < 0){
+    const lastQ = ([...st.log].reverse().find(l => l.who === "senior" && l.question) || {}).question;
+    const j = lastQ ? FLAT.findIndex(x => fill(x.q) === lastQ) : -1;
+    i = j >= 0 ? nextIdx(j + 1) : Math.min(st.idx, FLAT.length);
+  }
+  st.idx = i; st.qtext = FLAT[i]?.q || ""; save();
+}
 st.started = false; renderLog(); setButton();
 if (st.log.length) $("question").textContent = "Bon retour ! Appuyez sur le bouton pour reprendre votre histoire.";
 </script>
