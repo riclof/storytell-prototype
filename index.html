@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v0.9 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v1.0 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
   - Reconnaissance vocale : Web Speech API (Chrome / Edge / Safari). Firefox non pris en charge.
   - Voix : voix naturelle ElevenLabs ou OpenAI si une clé est saisie dans « Réglages de la voix »,
     sinon synthèse vocale du navigateur (meilleure voix française disponible).
@@ -146,6 +146,16 @@
       <button class="small" id="vTest">Écouter un essai</button>
     </div>
     <p id="voiceStatus" style="font-size:18px;color:var(--soft)"></p>
+  </details>
+
+  <details id="bookBox">
+    <summary>📖 Mon livre</summary>
+    <p style="font-size:18px;color:var(--soft);margin-top:0">Storytell rédige votre histoire à la première personne, dans l'ordre de votre vie, à partir de vos réponses. Les passages confidentiels n'y figurent pas. Le livre s'ouvre dans une nouvelle fenêtre : vous pourrez y ajouter vos photos puis l'imprimer ou l'enregistrer en PDF. La rédaction demande la clé Claude (voir les réglages) et prend quelques minutes.</p>
+    <div class="row">
+      <button class="small" id="bookMake">📖 Rédiger mon livre</button>
+      <button class="small" id="bookOpen">Ouvrir le dernier livre</button>
+    </div>
+    <p id="bookStatus" style="font-size:18px;color:var(--soft)"></p>
   </details>
 
   <details>
@@ -827,6 +837,27 @@ Thème suivant : ${nx ? nx.chapter + " : " + fill(nx.q) : "aucun, c'est la fin d
   return msgs;
 }
 
+async function callClaude({ system, messages, schema, maxTokens = 2000, effort = "low" }){
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": vcfg.claudeKey,
+      "anthropic-version": "2026-10-21",
+      "anthropic-beta": "server-side-fallback-2026-07-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens, fallbacks: "default", system, messages,
+      output_config: { effort, format: { type: "json_schema", schema } } })
+  });
+  if (!r.ok) throw new Error("Claude " + r.status + " " + (await r.text()).slice(0, 160));
+  const data = await r.json();
+  if (data.stop_reason === "refusal") throw new Error("réponse refusée");
+  if (data.stop_reason === "max_tokens") throw new Error("réponse trop longue, coupée");
+  const txt = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+  return JSON.parse(txt);
+}
+
 async function claudeTurn(){
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -952,6 +983,201 @@ $("dlTxt").onclick = () => {
 };
 $("dlJson").onclick = () => download("storytell-transcription.json", JSON.stringify(st, null, 2), "application/json");
 
+
+
+/* ---------- Le livre : rédaction au « je » par Claude, puis mise en page A5 imprimable ---------- */
+const BKEY = "storytell-livre-v1";
+const WRITER_RULES = `Vous êtes l'écrivain public de Storytell. À partir de la transcription d'entretiens oraux avec une personne âgée, vous rédigez le livre de sa vie, en français, à la première personne (« je »), comme si elle l'écrivait elle-même.
+Règles impératives :
+- Fidélité absolue : n'inventez aucun fait, aucun nom, aucune date, aucun sentiment. Gardez ses expressions et ses phrases les plus savoureuses, mot pour mot quand c'est possible. Ne corrigez pas son histoire, seulement la langue orale (hésitations, répétitions).
+- Ordre chronologique de la vie, même si les souvenirs ont été racontés dans le désordre.
+- Si deux réponses se contredisent (date, âge, durée), n'écrivez aucun des deux chiffres : formulez sans le chiffre, et signalez-le dans a_verifier.
+- Les passages marqués « [Passage confidentiel retiré…] » n'existent pas pour le livre : n'y faites aucune allusion. Une question à laquelle la personne a refusé de répondre ne laisse aucune trace.
+- Les souvenirs douloureux sont racontés avec sobriété, sans en rajouter, et seulement dans la mesure où la personne les a racontés.
+- Ton chaleureux et simple, phrases plutôt courtes, pas de grandiloquence, pas de morale ajoutée, pas de questions de l'interviewer.
+- Les épigraphes et citations en exergue sont des phrases exactes de la personne, entre guillemets français.`;
+
+function transcriptForBook(){
+  let chap = "", out = "";
+  const nom = st.nom || "La personne";
+  for (const l of st.log){
+    if (l.chapter !== chap){ chap = l.chapter; out += `\n== ${chap} ==\n`; }
+    out += `${l.who === "agent" ? "Storytell" : nom} : ${l.text}\n`;
+  }
+  return out;
+}
+
+const PLAN_SCHEMA = { type: "object", additionalProperties: false, required: ["titre", "sous_titre", "chapitres", "reperes"],
+  properties: {
+    titre: { type: "string", description: "Titre du livre, très court (souvent le prénom)." },
+    sous_titre: { type: "string" },
+    chapitres: { type: "array", items: { type: "object", additionalProperties: false, required: ["titre", "contenu"],
+      properties: { titre: { type: "string", description: "Titre évocateur, tiré si possible d'une image de l'entretien." },
+                    contenu: { type: "string", description: "Ce que couvre ce chapitre : période, souvenirs, personnes, dans l'ordre." } } } },
+    reperes: { type: "array", items: { type: "object", additionalProperties: false, required: ["annee", "evenement"],
+      properties: { annee: { type: "string" }, evenement: { type: "string", description: "À la première personne, une ligne." } } } }
+  } };
+const CHAP_SCHEMA = { type: "object", additionalProperties: false, required: ["epigraphe", "paragraphes", "exergue", "photos", "recette", "a_verifier"],
+  properties: {
+    epigraphe: { type: "string", description: "Une phrase exacte de la personne, entre guillemets français." },
+    paragraphes: { type: "array", items: { type: "string" }, description: "Le texte du chapitre au « je », en paragraphes." },
+    exergue: { type: "string", description: "Une courte phrase exacte de la personne à mettre en valeur, ou chaîne vide." },
+    photos: { type: "array", items: { type: "object", additionalProperties: false, required: ["legende", "apres_paragraphe"],
+      properties: { legende: { type: "string", description: "Légende de la photo à demander à la famille (qui, où, quand)." },
+                    apres_paragraphe: { type: "integer", description: "Numéro (à partir de 1) du paragraphe après lequel placer la photo." } } },
+      description: "0 à 2 photos à demander, seulement si l'entretien évoque une photo ou un moment très visuel." },
+    recette: { type: "object", additionalProperties: false, required: ["titre", "texte"],
+      properties: { titre: { type: "string" }, texte: { type: "string" } }, description: "Une recette transmise dans l'entretien et qui relève de ce chapitre, sinon titre et texte vides." },
+    a_verifier: { type: "array", items: { type: "string" }, description: "Points à vérifier avec la famille : contradictions, dates incertaines, noms à confirmer, accord pour citer un tiers." }
+  } };
+
+async function writeBook(progress){
+  const transcript = transcriptForBook();
+  const faits = (st.faits || []).map(f => "- " + f).join("\n") || "(aucune)";
+  const intro = `Fiche des faits clés :\n${faits}\n\nTranscription complète :\n${transcript}`;
+  progress("Je prépare le plan du livre…");
+  const plan = await callClaude({ system: WRITER_RULES, maxTokens: 4000, effort: "medium", schema: PLAN_SCHEMA,
+    messages: [{ role: "user", content: intro + "\n\nProposez le plan du livre : 6 à 12 chapitres chronologiques (de la naissance et des racines jusqu'à aujourd'hui, puis un dernier chapitre sur ce que la personne veut transmettre), et une liste de repères datés pour une frise en fin de livre (seulement les dates sûres)." }] });
+  const chapitres = [];
+  for (let i = 0; i < plan.chapitres.length; i++){
+    const c = plan.chapitres[i];
+    progress(`J'écris le chapitre ${i + 1} sur ${plan.chapitres.length} : ${c.titre}…`);
+    const planTxt = plan.chapitres.map((x, j) => `${j + 1}. ${x.titre} : ${x.contenu}`).join("\n");
+    const deja = chapitres.map((x, j) => `${j + 1}. ${plan.chapitres[j].titre} : ${x.paragraphes.join(" ").slice(0, 600)}…`).join("\n") || "(aucun)";
+    const out = await callClaude({ system: WRITER_RULES, maxTokens: 8000, effort: "medium", schema: CHAP_SCHEMA,
+      messages: [{ role: "user", content: `${intro}\n\nPlan du livre :\n${planTxt}\n\nDébut des chapitres déjà écrits (ne répétez pas ce qu'ils racontent) :\n${deja}\n\nRédigez maintenant le chapitre ${i + 1}, « ${c.titre} », qui couvre : ${c.contenu}\nEnviron 400 à 900 mots selon la matière disponible, sans rien inventer pour allonger.` }] });
+    chapitres.push(out);
+  }
+  return { titre: plan.titre, sous_titre: plan.sous_titre, auteur: st.nom || "", date: new Date().toISOString(),
+           chapitres: plan.chapitres.map((c, i) => ({ titre: c.titre, ...chapitres[i] })), reperes: plan.reperes };
+}
+
+const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const typoFr = s => esc(s).replace(/'/g, "’").replace(/« /g, "« ").replace(/ »/g, " »").replace(/ ([:;?!])/g, " $1");
+
+function bookHtml(L){
+  const NUM = ["un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze"];
+  const verifier = L.chapitres.flatMap((c, i) => (c.a_verifier || []).map(v => `<li><b>Chapitre ${i + 1}</b> — ${typoFr(v)}</li>`)).join("");
+  const photoBlock = (ph, ci, pi) => `<figure class="photo" data-k="${ci}-${pi}"><div class="ph" title="Cliquez pour choisir une photo">${
+      (L.photos || {})[ci + "-" + pi] ? `<img src="${L.photos[ci + "-" + pi]}">` : "Photo à ajouter<br><small>cliquez ici pour la choisir</small>"
+    }</div><figcaption>${typoFr(ph.legende)}</figcaption></figure>`;
+  const chaps = L.chapitres.map((c, ci) => {
+    const paras = (c.paragraphes || []).map((p, i) => {
+      let h = `<p${i === 0 ? ' class="first"' : ""}>${typoFr(p)}</p>`;
+      if (c.exergue && i === Math.floor((c.paragraphes.length - 1) / 2)) h += `<blockquote>${typoFr(c.exergue)}</blockquote>`;
+      (c.photos || []).forEach((ph, pi) => { if (Math.max(1, Math.min(ph.apres_paragraphe, c.paragraphes.length)) === i + 1) h += photoBlock(ph, ci, pi); });
+      return h;
+    }).join("");
+    const rec = c.recette && c.recette.titre ? `<aside class="recette"><h4>${typoFr(c.recette.titre)}</h4><p>${typoFr(c.recette.texte)}</p></aside>` : "";
+    return `<section class="chap"><div class="kicker">Chapitre ${NUM[ci] || ci + 1}</div><h2>${typoFr(c.titre)}</h2><div class="orn">◆</div>
+      <p class="epi">${typoFr(c.epigraphe)}</p>${paras}${rec}<div class="orn end">◆</div></section>`;
+  }).join("");
+  const toc = L.chapitres.map((c, i) => `<li><span>${i + 1}.</span> ${typoFr(c.titre)}</li>`).join("");
+  const rep = (L.reperes || []).map(r => `<tr><th>${typoFr(r.annee)}</th><td>${typoFr(r.evenement)}</td></tr>`).join("");
+  return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(L.titre)} — ${esc(L.sous_titre)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#2B2622;--accent:#8A5A3B;--muted:#7D736B;--paper:#F4EEE4}
+*{box-sizing:border-box}
+html{background:#d9d3cb}
+body{margin:0;font-family:"EB Garamond",Georgia,serif;color:var(--ink);font-size:11.5pt;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page,.chap{background:#fff;width:148mm;margin:10mm auto;padding:18mm 15mm 20mm 20mm;box-shadow:0 2px 12px rgba(0,0,0,.15)}
+.page{min-height:210mm}
+@page{size:A5;margin:18mm 15mm 20mm 20mm;@bottom-center{content:counter(page);font-family:"EB Garamond",serif;font-size:9pt;color:#7D736B}}
+@page :left{margin:18mm 20mm 20mm 15mm}
+@page cover{margin:0;@bottom-center{content:none}}
+@page front{@bottom-center{content:none}}
+@media print{html{background:#fff}.page,.chap{width:auto;margin:0;padding:0;box-shadow:none;min-height:0}.bar,.notes{display:none!important}
+  .chap{break-before:right}.cover{page:cover;height:210mm}.front{page:front;break-after:page}}
+.bar{position:sticky;top:0;z-index:5;background:#3E2C22;color:#F4EEE4;padding:10px 14px;font-family:system-ui,sans-serif;font-size:15px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center}
+.bar button{font-size:16px;padding:8px 14px;border-radius:8px;border:0;background:#C9A27E;color:#2B2622;cursor:pointer}
+.cover{background:#3E2C22;color:#F4EEE4;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0;min-height:210mm}
+.cover h1{font-weight:400;font-size:40pt;margin:0 0 4mm}.cover .st{font-style:italic;font-size:14pt}.cover .rule{width:40mm;border-top:1px solid #C9A27E;margin:8mm 0}
+.cover .by{font-size:9pt;color:#C9A27E;margin-top:40mm}
+.title{text-align:center;padding-top:50mm}.title h1{font-weight:400;font-size:30pt;margin:0}.title .st{font-style:italic;color:var(--muted);font-size:13pt}
+.toc h2{text-align:center;font-weight:400;font-size:20pt}.toc ol{list-style:none;padding:0;font-size:12pt;line-height:2}.toc span{color:var(--accent);display:inline-block;width:2em}
+.kicker{text-align:center;color:var(--accent);font-size:10pt;letter-spacing:.15em;text-transform:uppercase;margin-top:28mm}
+h2{text-align:center;font-weight:400;font-size:22pt;line-height:1.15;margin:2mm 0}
+.orn{text-align:center;color:var(--accent);font-size:7pt;margin:3mm 0}.orn::before,.orn::after{content:"";display:inline-block;width:16mm;border-top:.5pt solid var(--accent);vertical-align:middle;margin:0 2mm}
+.orn.end{margin-top:8mm}
+.epi{text-align:center;font-style:italic;color:var(--muted);margin:4mm 10mm 10mm;font-size:10.5pt}
+p{margin:0;text-align:justify;text-indent:5mm;hyphens:auto;orphans:2;widows:2}
+p.first{text-indent:0}p.first::first-letter{float:left;font-size:3.1em;line-height:.85;padding:1mm 1.5mm 0 0;color:var(--accent)}
+blockquote{margin:6mm 6mm;text-align:center;font-style:italic;color:var(--accent);font-size:13pt;line-height:1.35;break-inside:avoid}
+figure.photo{margin:5mm 0;break-inside:avoid}.ph{background:var(--paper);border:6px solid #FAF7F0;outline:1px solid #e6dccd;min-height:60mm;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);cursor:pointer;font-style:italic}
+.ph img{width:100%;display:block}figcaption{text-align:center;font-style:italic;color:var(--muted);font-size:9pt;margin-top:2mm}
+@media print{.ph:not(:has(img)){display:none}figure.photo:not(:has(img)) figcaption{display:none}}
+.recette{background:var(--paper);border:.5pt solid var(--accent);padding:4mm 5mm;margin:6mm 0;break-inside:avoid}.recette h4{margin:0 0 2mm;text-align:center;color:var(--accent);font-weight:600}.recette p{text-indent:0;font-style:italic;text-align:left}
+table.rep{width:100%;border-collapse:collapse;font-size:10.5pt}table.rep th{color:var(--accent);text-align:left;vertical-align:top;width:24mm;padding:2mm 0;font-weight:600}table.rep td{padding:2mm 0;border-bottom:.25pt solid #D8CFC4}
+.notes{font-family:system-ui,sans-serif;font-size:15px;background:#FFF8E6;border:1px solid #E5C77A;width:148mm;max-width:calc(100% - 20px);margin:10mm auto;padding:12px 16px}
+@media (max-width:600px){.page,.chap,.notes{width:auto;margin:10px;padding:16px}.page{min-height:0}.kicker{margin-top:8mm}}
+</style></head><body>
+<div class="bar"><span>Votre livre est prêt. Cliquez sur un cadre « Photo à ajouter » pour y mettre une photo.</span><button onclick="print()">🖨 Imprimer ou enregistrer en PDF</button></div>
+${verifier ? `<div class="notes"><b>À vérifier avec la famille avant d'imprimer</b> (cette note n'apparaît pas à l'impression) :<ul>${verifier}</ul>Les cadres photo restés vides ne sont pas imprimés.</div>` : ""}
+<div class="page cover"><h1>${typoFr(L.titre)}</h1><div class="st">${typoFr(L.sous_titre)}</div><div class="rule"></div><div class="by">Récit recueilli par Storytell</div></div>
+<div class="page title front"><h1>${typoFr(L.titre)}</h1><p class="st" style="text-align:center;text-indent:0">${typoFr(L.sous_titre)}</p><div class="orn">◆</div>
+<p style="text-align:center;text-indent:0;margin-top:60mm;color:#7D736B;font-size:10pt">${L.auteur ? "Souvenirs de " + typoFr(L.auteur) + ",<br>" : ""}recueillis de vive voix par Storytell</p></div>
+<div class="page toc front"><h2>Sommaire</h2><ol>${toc}${rep ? `<li><span></span> Les dates de ma vie</li>` : ""}</ol></div>
+${chaps}
+${rep ? `<section class="chap"><div class="kicker">Repères</div><h2>Les dates de ma vie</h2><div class="orn">◆</div><table class="rep">${rep}</table></section>` : ""}
+<input type="file" id="pick" accept="image/*" style="display:none">
+<script>
+let target = null;
+document.querySelectorAll(".ph").forEach(d => d.onclick = () => { target = d; document.getElementById("pick").click(); });
+document.getElementById("pick").onchange = e => {
+  const f = e.target.files[0]; if (!f || !target) return;
+  const img = new Image(), url = URL.createObjectURL(f);
+  img.onload = () => {   // réduite à 1600 px pour rester légère
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+    c.width = img.width * k; c.height = img.height * k; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL("image/jpeg", 0.85);
+    target.innerHTML = '<img src="' + data + '">';
+    try { window.opener && window.opener.storytellSavePhoto && window.opener.storytellSavePhoto(target.parentNode.dataset.k, data); } catch(err){}
+    e.target.value = "";
+  };
+  img.src = url;
+};
+<\/script></body></html>`;
+}
+
+function loadBook(){ try { return JSON.parse(localStorage.getItem(BKEY)); } catch(e){ return null; } }
+function saveBook(L){ try { localStorage.setItem(BKEY, JSON.stringify(L)); return true; } catch(e){ return false; } }
+window.storytellSavePhoto = (k, data) => {
+  const L = loadBook(); if (!L) return;
+  L.photos = L.photos || {}; L.photos[k] = data;
+  if (!saveBook(L)){ delete L.photos[k]; saveBook(L); $("bookStatus").textContent = "La photo est dans le livre ouvert, mais trop lourde pour être gardée dans ce navigateur : imprimez le livre avant de le fermer."; }
+};
+function showBook(w, L){ w.document.open(); w.document.write(bookHtml(L)); w.document.close(); }
+
+$("bookOpen").onclick = () => {
+  const L = loadBook();
+  if (!L){ $("bookStatus").textContent = "Aucun livre n'a encore été rédigé."; return; }
+  const w = window.open("", "_blank");
+  if (!w){ $("bookStatus").textContent = "Le navigateur a bloqué la nouvelle fenêtre. Autorisez les fenêtres pour ce site, puis réessayez."; return; }
+  showBook(w, L);
+};
+$("bookMake").onclick = async () => {
+  if (!vcfg.claudeKey){ $("bookStatus").textContent = "La rédaction du livre a besoin de la clé Claude : ajoutez-la dans « Réglages de la voix et de l'IA »."; return; }
+  if (st.log.filter(l => l.who === "senior" && !l.prive).length < 5){ $("bookStatus").textContent = "Il faut d'abord quelques réponses pour écrire un livre."; return; }
+  const w = window.open("", "_blank");   // ouverte tout de suite, sinon le navigateur la bloque
+  const progress = m => {
+    $("bookStatus").textContent = m;
+    if (w && !w.closed){ w.document.open(); w.document.write(`<!doctype html><meta charset="utf-8"><title>Rédaction du livre…</title><body style="font-family:Georgia,serif;background:#FBF6EE;color:#2B2622;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-size:22px;text-align:center;padding:20px">${esc(m)}<br><br><small style="color:#7D736B">Cela prend quelques minutes. Gardez cette fenêtre ouverte.</small></body>`); w.document.close(); }
+  };
+  $("bookMake").disabled = true;
+  try {
+    const old = loadBook();
+    const L = await writeBook(progress);
+    saveBook(L);
+    if (old && old.photos) $("bookStatus").textContent = "Livre rédigé. Les photos du livre précédent ne sont pas reprises : ajoutez-les à nouveau.";
+    else $("bookStatus").textContent = "Livre rédigé. Il est aussi gardé dans ce navigateur (bouton « Ouvrir le dernier livre »).";
+    if (w && !w.closed) showBook(w, L);
+  } catch(e){
+    console.warn(e);
+    progress("La rédaction n'a pas abouti (" + e.message + "). Vos réponses sont intactes, vous pouvez réessayer.");
+  } finally { $("bookMake").disabled = false; }
+};
 
 /* ---------- Réglages de la voix ---------- */
 $("vProvider").value = vcfg.provider || "browser";
