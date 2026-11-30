@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v1.1 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v1.2 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  v1.2 (30/11/2026) : retours de test de Léon. Micro ouvert seulement quand la personne appuie (elle peut réfléchir),
+    bouton vert seulement quand le micro écoute vraiment ; « Recommencer ma réponse » ; ponctuation et orthographe
+    de la réponse corrigées par l'IA ; récapitulatif de la réponse affiché et corrigeable avant de passer à la suite ;
+    demande de précision reconnue (la question est reformulée) ; relances plus directives ; relance obligatoire
+    tant que la réponse est trop courte ; questions et transitions relues.
   v1.1 (30/11/2026) : méthode d'entretien proposée par Léon (« journaliste-intervieweur ») :
     mémoire transversale (ponts explicites entre les souvenirs, vérification « s'agit-il du même… ? »),
     hors-sujet (accueillir puis recadrer, compte comme une relance, 2 recadrages au plus), joker (on n'insiste jamais),
@@ -42,6 +47,11 @@
   .big{display:block;width:100%;border:0;border-radius:999px;padding:26px;
     font-size:28px;font-family:inherit;cursor:pointer;background:var(--accent);color:var(--accent-ink)}
   .big.listening{background:var(--listen)}
+  .recap{background:var(--card);border:2px solid var(--accent);border-radius:18px;padding:16px 18px;margin:16px 0}
+  .recap p{margin:0 0 10px;font-size:19px;color:var(--soft)}
+  .recap textarea{width:100%;font-family:inherit;font-size:21px;line-height:1.5;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg);color:var(--ink)}
+  .log p.s[contenteditable]{cursor:text}
+  .log p.s[contenteditable]:focus{outline:2px solid var(--accent);border-radius:6px}
   .big:disabled{opacity:.5;cursor:default}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
   .small{flex:1 1 140px;border:1px solid var(--line);background:var(--card);color:var(--ink);
@@ -112,11 +122,27 @@
   </div>
   <div class="question" id="question">Bonjour ! Je suis là pour vous écouter raconter votre histoire, à votre rythme.</div>
   <div class="live" id="live"></div>
+  <div class="recap" id="recap" hidden>
+    <p>Voici ce que je retiens de votre réponse. Vous pouvez corriger le texte directement, par exemple un nom, un lieu ou une date.</p>
+    <textarea id="recapText" rows="8"></textarea>
+    <div class="row"><button class="small" id="recapOk">✔ C'est bon, on continue</button></div>
+  </div>
 
+  <div class="recap" id="aiGate" hidden>
+    <p style="color:var(--ink)"><b>Storytell mène l'entretien avec l'intelligence artificielle Claude.</b> C'est elle qui écoute vos réponses, rebondit et vous guide.</p>
+    <p>Collez la clé API Claude une seule fois. Elle reste uniquement dans ce navigateur, sur cet appareil : elle n'est jamais publiée ni envoyée ailleurs qu'à Claude.</p>
+    <input id="aiKey2" type="password" class="small" style="width:100%" placeholder="Clé API Claude (sk-ant-…)" autocomplete="off">
+    <div class="row">
+      <button class="small" id="aiGo">✔ Activer Claude et commencer</button>
+      <button class="small" id="aiSkip">Continuer sans IA (relances simples)</button>
+    </div>
+    <p id="aiGateStatus"></p>
+  </div>
   <button class="big" id="main">▶ Commencer</button>
 
   <div class="row">
     <button class="small" id="repeat">🔁 Répéter</button>
+    <button class="small" id="redo">↩ Recommencer ma réponse</button>
     <button class="small" id="back">⬅ Question d'avant</button>
     <button class="small" id="skip">⏭ Passer</button>
   </div>
@@ -185,12 +211,12 @@
    seulement si elles s'appliquent (gate = question qui ouvre le sujet, si = ne poser que si le sujet existe).
    qs = questions principales (le fil) ; pistes = idées de relance que Storytell peut piocher dans le chapitre. */
 const CHAPTERS = [
-  { title: "Faisons connaissance", qs: [
+  { title: "Faisons connaissance", intro: "", qs: [
     { q: "Pour commencer, comment aimez-vous qu'on vous appelle ?", court: true },
-    "Racontez-moi où et quand vous avez vu le jour, {nom}.",
+    "{nom}, où et en quelle année avez-vous vu le jour ?",
     { q: "Savez-vous pourquoi vos parents vous ont donné ce prénom ?", court: true },
   ], pistes: []},
-  { title: "Les racines de la famille", qs: [
+  { title: "Les racines de la famille", intro: "Parlons maintenant des racines de votre famille.", qs: [
     "Parlons de vos grands-parents. Que faisaient-ils, et quel souvenir gardez-vous d'eux ?",
     "Racontait-on dans la famille des histoires sur vos ancêtres, ou sur l'endroit d'où venait la famille ?",
   ], pistes: [
@@ -198,7 +224,7 @@ const CHAPTERS = [
     "Vous ont-ils appris quelque chose qui vous est resté ?",
     "Avez-vous connu vos arrière-grands-parents, ou entendu parler d'eux ?",
   ]},
-  { title: "L'enfance", qs: [
+  { title: "L'enfance", intro: "Parlons maintenant de votre enfance.", qs: [
     "Parlez-moi de vos parents. Quel était leur métier, et quel caractère avaient-ils ?",
     "Aviez-vous des frères et sœurs ? Comment vous entendiez-vous ?",
     "À quoi ressemblait la maison de votre enfance ?",
@@ -218,7 +244,7 @@ const CHAPTERS = [
     "Quel est le souvenir le plus drôle de votre enfance ?",
     "Aviez-vous un livre préféré, une histoire qu'on vous lisait ?",
   ]},
-  { title: "L'école", qs: [
+  { title: "L'école", intro: "Parlons de vos années d'école.", qs: [
     "Comment se passait l'école pour vous ? Aimiez-vous y aller ?",
     "Un maître ou un professeur vous a-t-il marqué ?",
     "Enfant, quel métier rêviez-vous de faire plus tard ?",
@@ -227,7 +253,7 @@ const CHAPTERS = [
     "Y avait-il des matières ou des habitudes d'école qui n'existent plus aujourd'hui ?",
     "Qui étaient vos camarades ? En avez-vous gardé certains ?",
   ]},
-  { title: "La jeunesse", qs: [
+  { title: "La jeunesse", intro: "Passons à votre jeunesse.", qs: [
     "Comment s'est passée votre adolescence ?",
     "Qui étaient vos meilleurs amis à cette époque ? Que faisiez-vous ensemble ?",
     "Quelle musique, quels chanteurs, quels films aimiez-vous quand vous étiez jeune ?",
@@ -237,7 +263,7 @@ const CHAPTERS = [
     "Avez-vous participé à des concours ou à des compétitions ?",
     "Quel est votre plus beau souvenir de jeunesse ?",
   ]},
-  { title: "La vie d'adulte", qs: [
+  { title: "La vie d'adulte", intro: "Parlons maintenant de votre vie d'adulte.", qs: [
     "Quel a été votre premier travail ?",
     "Quels métiers avez-vous exercés au fil des années ? Les aimiez-vous ?",
     "Jeune adulte, qu'est-ce que vous saviez particulièrement bien faire ?",
@@ -255,7 +281,7 @@ const CHAPTERS = [
     { q: "Êtes-vous partis en voyage de noces ?", si: "conjoint" },
     "Comment faisiez-vous pour concilier le travail et la vie de famille ?",
   ]},
-  { title: "La famille", qs: [
+  { title: "La famille", intro: "Parlons de votre famille.", qs: [
     { q: "Avez-vous eu des enfants ? Que pouvez-vous me dire sur eux ?", gate: "enfants" },
     { q: "Comment avez-vous réagi en apprenant que vous alliez devenir parent ?", si: "enfants" },
     { q: "Comment avez-vous choisi les prénoms de vos enfants ?", si: "enfants" },
@@ -271,7 +297,7 @@ const CHAPTERS = [
     { q: "Retrouvez-vous chez vos petits-enfants des choses qui vous ressemblent ?", si: "petitsEnfants" },
     { q: "Quel est votre plus beau souvenir avec vos petits-enfants ?", si: "petitsEnfants" },
   ]},
-  { title: "La retraite et aujourd'hui", qs: [
+  { title: "La retraite et aujourd'hui", intro: "Parlons de la retraite et de votre vie aujourd'hui.", qs: [
     "Comment avez-vous vécu le passage à la retraite ?",
     "Comment se passent vos journées aujourd'hui ? Avez-vous vos petits rituels ?",
     "Le monde a beaucoup changé depuis votre naissance. Qu'est-ce qui vous a le plus surpris ?",
@@ -281,7 +307,7 @@ const CHAPTERS = [
     "Quelle invention a le plus changé votre vie de tous les jours ?",
     "Y a-t-il quelque chose que vous aimeriez encore apprendre ?",
   ]},
-  { title: "Regards sur votre vie", qs: [
+  { title: "Regards sur votre vie", intro: "Prenons un peu de recul sur votre vie.", qs: [
     "Quels événements de l'époque ont marqué votre vie ?",
     "Avez-vous traversé une période difficile ? Comment y avez-vous fait face ?",
     "Qui ont été vos modèles, les personnes qui ont compté pour vous comme exemples ?",
@@ -293,7 +319,7 @@ const CHAPTERS = [
     "Y a-t-il des choses que vous auriez aimé faire autrement ?",
     "À quoi auriez-vous aimé consacrer plus de temps, ou moins de temps ?",
   ]},
-  { title: "Ce que vous voulez transmettre", qs: [
+  { title: "Ce que vous voulez transmettre", intro: "Pour finir, parlons de ce que vous aimeriez transmettre.", qs: [
     "Avez-vous une recette ou une astuce de famille que vous aimeriez transmettre ?",
     "Quelles sont les valeurs les plus importantes pour vous ?",
     { q: "Quels conseils aimeriez-vous donner à vos petits-enfants ?", si: "petitsEnfants" },
@@ -307,7 +333,7 @@ const CHAPTERS = [
   ]},
 ];
 const norm = x => (typeof x === "string" ? { q: x } : x);
-const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(x => ({ chapter: c.title, ci, ...norm(x), pistes: (c.pistes || []).map(norm) })));
+const FLAT = CHAPTERS.flatMap((c, ci) => c.qs.map(x => ({ chapter: c.title, intro: c.intro, ci, ...norm(x), pistes: (c.pistes || []).map(norm) })));
 
 /* Questions qui s'appliquent à la personne : profil.conjoint / enfants / petitsEnfants = false quand elle a dit non. */
 function applies(item){
@@ -321,10 +347,12 @@ function prevIdx(from){ let i = from; while (i > 0 && !applies(FLAT[i])) i--; re
 
 const ACKS = ["Merci, c'est très beau.", "Quel joli souvenir.", "Merci de me raconter cela.",
   "C'est passionnant.", "Je vous écoute avec plaisir.", "Merci, je note tout précieusement."];
-const RELANCES = ["Pouvez-vous m'en dire un peu plus ?", "Qu'avez-vous ressenti à ce moment-là ?",
-  "Vous souvenez-vous d'un détail, une odeur, un lieu, une personne ?", "Comment cela s'est-il passé ensuite ?"];
+// Relances de secours, volontairement précises : on oriente la personne vers un moment concret
+const RELANCES = ["Racontez-moi un moment précis, un jour dont vous vous souvenez bien.",
+  "Qui était avec vous à ce moment-là ?", "Où étiez-vous exactement ? Décrivez-moi l'endroit.",
+  "Qu'est-ce qui vous rendait heureux à cette époque ?", "Si vous fermez les yeux, quelle image vous revient en premier ?"];
 const SHORT_WORDS = 12;   // [HYPOTHÈSE] en dessous de 12 mots, on relance une fois
-const SILENCE_MS = 5000;  // [HYPOTHÈSE] 5 s de silence = fin de la réponse
+const SILENCE_MS = 8000;  // [HYPOTHÈSE] 8 s de silence = fin de la réponse (la personne peut aussi appuyer sur « J'ai fini »)
 /* Méthode de Léon : environ 10 lignes de matière par question (≈ 130 mots).
    Réponse initiale déjà riche : 1 relance ; sinon 3 relances au plus (recadrages compris) ; 2 recadrages au plus. */
 const CIBLE_MOTS = 130;
@@ -332,6 +360,7 @@ const MAX_RELANCES = 3, MAX_RELANCES_RICHE = 1, MAX_RECADRAGES = 2;
 const CONFIRMATIONS = ["Souhaitez-vous ajouter quelque chose avant que nous passions à la suite ?",
   "Y a-t-il autre chose qui vous revient à ce sujet, avant que nous continuions ?",
   "Voulez-vous compléter quelque chose avant que nous changions de sujet ?"];
+const RE_PRECISION = /(c'est-à-dire|c'est à dire|je ne comprends pas|je n'ai pas compris|j'ai pas compris|qu'est-ce que vous voulez dire|que voulez-vous dire|vous voulez dire quoi|pouvez-vous reformuler|reformulez|dans quel sens|comment ça \?|quelle question|vous pouvez répéter la question|je ne vois pas ce que)/i;
 const RE_RIEN = /^(non|non merci|rien|c'est tout|ça ira|ça va|je crois que c'est tout|je pense que c'est tout|pas vraiment|non,? c'est bon|c'est bon|on peut continuer|continuons|passons)\b/i;
 
 /* ---------- État (sauvegardé dans le navigateur) ---------- */
@@ -341,7 +370,8 @@ function load(){ try { return JSON.parse(localStorage.getItem(KEY)); } catch(e){
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch(e){} }
 
 const $ = id => document.getElementById(id);
-const fill = s => s.replace("{nom}", st.nom || "").replace(/ ,/g, ",").replace(/\s+\?/, " ?");
+// {nom} en tête de phrase : « Jeanne, où… » ; sans prénom connu : « Où… »
+const fill = s => (st.nom ? s.replace("{nom}", st.nom) : s.replace(/^\{nom\},\s*(.)/, (m, c) => c.toUpperCase()).replace(/,?\s*\{nom\}/, ""));
 
 /* ---------- Voix ---------- */
 let voice = null;
@@ -499,10 +529,11 @@ if (!SR) showVoiceHelp(IOS ? IOS_HELP : "Ce navigateur ne reconnaît pas la voix
 // Une seule session de reconnaissance reste ouverte pendant toute la visite :
 // le navigateur ne demande l'autorisation du micro qu'une fois (au lieu d'à chaque question).
 // Pendant que Storytell parle, ce qui est entendu est ignoré.
-let engineOn = false, acceptAt = 0, ignoreUpTo = 0;
+let engineOn = false, acceptAt = 0, ignoreUpTo = 0, armed = false;
 function ensureEngine(){
   if (!SR || engineOn) return;
   rec = new SR(); rec.lang = "fr-FR"; rec.continuous = true; rec.interimResults = true;
+  rec.onstart = () => { if (armed){ armed = false; finalText = ""; ignoreUpTo = 0; listening = true; $("live").textContent = "Je vous écoute…"; setButton(); } };
   rec.onresult = e => {
     // Storytell parle : on n'écoute pas, et tout résultat commencé pendant ce temps sera ignoré
     if (!listening || Date.now() < acceptAt){ ignoreUpTo = e.results.length; return; }
@@ -531,6 +562,7 @@ function startIos(fromTap){
   try { iosRec && iosRec.abort(); } catch(e){}
   const r = new SR(); iosRec = r; rec = r;
   r.lang = "fr-FR"; r.continuous = true; r.interimResults = true;
+  r.onstart = () => { if (iosRec === r && armed){ armed = false; listening = true; $("live").textContent = "Je vous écoute…"; setButton(); } };
   let base = "";   // texte déjà validé lors d'une session précédente du même tour
   r.onresult = e => {
     if (iosRec !== r || !listening) return;
@@ -562,15 +594,14 @@ function stopIos(){ const r = iosRec; iosRec = null; try { r && r.abort(); } cat
 
 function startListening(fromTap){
   if (!SR) return;
-  if (IOS){
-    finalText = ""; iosTries = 0; $("live").textContent = "Je vous écoute…";
-    listening = true; setButton(); startIos(fromTap);
-    return;
-  }
-  ensureEngine();
-  finalText = ""; $("live").textContent = "Je vous écoute…";
-  acceptAt = Date.now() + 400;   // laisse passer l'écho de la voix de Storytell
-  listening = true; setButton();
+  // Le bouton passe au vert seulement quand le micro écoute réellement (onstart) : rien de ce qui est dit n'est perdu
+  finalText = ""; armed = true; $("live").textContent = "Un instant, j'ouvre le micro…"; setButton();
+  if (IOS){ iosTries = 0; startIos(fromTap); return; }
+  acceptAt = 0;
+  if (!engineOn) return ensureEngine();
+  // session neuve : une phrase commencée avant l'appui ne bloque plus la suite
+  try { rec.abort(); } catch(e){ armed = false; listening = true; setButton(); }
+  setTimeout(() => { if (armed){ armed = false; listening = true; $("live").textContent = "Je vous écoute…"; setButton(); } }, 1500);
 }
 function stopListening(){
   clearTimeout(silenceTimer);
@@ -589,8 +620,11 @@ function newTheme(){ st.th = { mots: 0, relances: 0, recadrages: 0, max: null, p
 function theme(){ if (!st.th) newTheme(); return st.th; }
 // joker = la personne n'a pas voulu ou pas pu répondre : pas de formulation retenue pour cette question
 function advance(joker){
-  const left = st.idx;
-  if (!joker && left < FLAT.length && !FLAT[left].court) writeSynthesis(left);
+  const left = st.idx, th = theme();
+  const n = st.log.filter(l => l.qi === left && l.who === "senior").length;
+  const ajout = th.recapN == null || n > th.recapN;
+  if (!joker && left < FLAT.length && !FLAT[left].court && ajout) writeSynthesis(left);
+  hideRecap();
   st.idx = nextIdx(st.idx + 1); st.followups = 0; st.qtext = current()?.q || ""; newTheme();
 }
 function isLast(){ return nextIdx(st.idx + 1) >= FLAT.length; }
@@ -604,12 +638,12 @@ function setProfil(k, v){
 async function ask(text, opts = {}){
   $("question").textContent = text;
   const total = FLAT.filter(applies).length, k = FLAT.slice(0, st.idx + 1).filter(applies).length;
-  $("chap").textContent = current() ? `Chapitre : ${current().chapter} · question ${k} sur ${total}` : "Fin de l'entretien";
+  $("chap").textContent = (current() ? `Chapitre : ${current().chapter} · question ${k} sur ${total}` : "Fin de l'entretien") + (vcfg.claudeKey ? " · IA Claude" : " · sans IA");
   if (!opts.noLog) addLog("agent", text);
   setButton(true);
   await speak(text);
   setButton();
-  if (SR && opts.listen !== false) startListening();
+  if (SR && opts.listen !== false && st.idx < FLAT.length) $("live").textContent = "Prenez le temps de réfléchir. Appuyez sur le bouton quand vous êtes prêt à répondre.";
 }
 
 function askCurrent(prefix = ""){
@@ -618,7 +652,7 @@ function askCurrent(prefix = ""){
   const q = fill(current().q);
   const prev = FLAT.slice(0, st.idx).filter(applies).pop();
   const newChap = st.idx > 0 && (!prev || prev.ci !== current().ci);
-  const intro = newChap ? `Parlons maintenant de : ${current().chapter.toLowerCase()}. ` : "";
+  const intro = newChap && current().intro ? current().intro + " " : "";
   ask((prefix ? prefix + " " : "") + intro + q);
 }
 
@@ -656,6 +690,24 @@ function makePrivate(n){
   save(); renderLog();
 }
 
+let undoStack = [];
+function snapshot(){ undoStack.push({ st: JSON.stringify(st), q: $("question").textContent }); if (undoStack.length > 10) undoStack.shift(); }
+function redo(){
+  if (listening){   // pendant l'écoute : on efface ce qui a été dit et on réécoute
+    finalText = ""; $("live").textContent = "C'est effacé. Je vous écoute…";
+    if (IOS){ armed = true; listening = false; iosTries = 0; setButton(); startIos(true); return; }
+    if (rec){ armed = true; listening = false; try { rec.abort(); } catch(e){} setButton(); setTimeout(() => { if (armed){ armed = false; listening = true; setButton(); } }, 1500); }
+    return;
+  }
+  const u = undoStack.pop();
+  if (!u){ $("live").textContent = "Il n'y a pas de réponse à recommencer."; return; }
+  stopSilently();
+  const started = st.started;
+  st = JSON.parse(u.st); st.started = started; save(); renderLog(); hideRecap();
+  if (st.th?.phase === "confirmation"){ const t = st.syntheses?.[st.idx]?.texte || rawAnswers(st.idx); if (t) showRecap(st.idx, t); }
+  ask("D'accord, recommençons. " + u.q.replace(/^D'accord, recommençons\. /, ""), { noLog: true });
+}
+
 async function handleAnswer(text, typed){
   $("live").textContent = "";
   if (!typed && isEcho(text)){ $("live").textContent = "Appuyez sur le bouton pour répondre."; return; }
@@ -666,6 +718,13 @@ async function handleAnswer(text, typed){
   if (/(question (d'avant|précédente)|revenir en arrière|retour en arrière)/.test(t)) return goBack();
   if (/^(passe|passons)\b/.test(t) && nWords < 6) return skip();
 
+  snapshot();
+  // Demande de précision sur la question : ce n'est pas une réponse
+  if (!vcfg.claudeKey && RE_PRECISION.test(t) && nWords < 20){
+    addLog("senior", text, { question: fill(current().q), demande: true });
+    const piste = (current().pistes || []).filter(applies)[0];
+    return ask(`Bien sûr. Je vous demande simplement : ${fill(current().q)} Prenez le premier souvenir qui vous vient${piste ? ", par exemple : " + piste.q.charAt(0).toLowerCase() + piste.q.slice(1) : "."}`);
+  }
   addLog("senior", text, { question: fill(current().q) });
   if (st.idx === 0 && !st.nom) st.nom = extractName(text);
   st.followups = (st.followups || 0) + 1;   // nombre d'échanges sur ce thème
@@ -682,6 +741,7 @@ async function handleAnswer(text, typed){
       const r = await claudeTurn(nWords);
       thinking(false);
       if (r.prenom && plausibleName(r.prenom)) st.nom = r.prenom;
+      fixTranscript(r.transcription_corrigee);
       addFacts(r.faits_nouveaux);
       if (!prive && r.confidentiel === "derniere_reponse") makePrivate(1);
       if (!prive && r.confidentiel === "deux_dernieres_reponses") makePrivate(2);
@@ -694,6 +754,7 @@ async function handleAnswer(text, typed){
     } catch(e){
       thinking(false); console.warn(e);
       $("aiStatus").textContent = "L'IA ne répond pas (" + e.message + "). Je continue sans elle.";
+      $("warn").innerHTML = '<div class="warn">L\'IA Claude n\'a pas répondu (' + escapeHtml(e.message) + '). Cette question continue avec des relances simples. Vérifiez la clé dans « Réglages de la voix et de l\'IA ».</div>';
     }
   }
   // 2) Sans IA : règles simples
@@ -721,17 +782,30 @@ async function handleAnswer(text, typed){
     const f = localFollowUp(text);
     if (f){ th.relances++; save(); return ask(f); }
   }
-  // Étape 3 : confirmation de clôture
+  // Étape 3 : confirmation de clôture, avec le récapitulatif à l'écran
   st.douleur = false;
-  th.phase = "confirmation"; save();
   const short = nWords < 6;
-  ask(pick(soft ? ACKS_DOUX : short ? ["Merci.", "Très bien."] : ACKS) + " " + confirmation());
+  enterConfirmation(pick(soft ? ACKS_DOUX : short ? ["Merci.", "Très bien."] : ACKS));
 }
 
 /* Applique la décision de l'IA en faisant respecter les règles de Léon (le code garde la main sur les compteurs). */
+// Ponctuation et orthographe : la dernière réponse est remplacée par sa version corrigée (mêmes mots, même sens)
+function fixTranscript(t){
+  const l = [...st.log].reverse().find(x => x.who === "senior");
+  if (!l || l.prive || !t || typeof t !== "string") return;
+  const words = x => x.split(/\s+/).filter(Boolean).length;
+  if (Math.abs(words(t) - words(l.text)) > Math.max(6, words(l.text) * 0.3)) return;   // trop différent : on garde l'original
+  l.brut = l.brut || l.text; l.text = t.trim(); save(); renderLog();
+}
 function applyStep(r, nWords, prive){
   const th = theme();
   let etape = r.etape;
+  if (etape === "precision" && th.phase !== "confirmation"){
+    const l = [...st.log].reverse().find(x => x.who === "senior"); if (l) l.demande = true;
+    if (th.mots === 0 && th.relances === 0) th.max = null;   // la vraie première réponse reste à venir
+    save(); return ask(r.reponse);
+  }
+  if (etape === "precision") etape = "transition";
   if (prive && etape !== "joker") etape = th.mots > 0 ? "confirmation" : "joker";
   // Réponse à la question de confirmation : on passe toujours à la suite
   if (th.phase === "confirmation"){
@@ -740,6 +814,11 @@ function applyStep(r, nWords, prive){
   }
   if (etape === "joker"){ advance(th.mots === 0); return say(r.reponse); }
   if (!r.hors_sujet) th.mots += nWords;
+  // Léon : une réponse trop courte ne doit pas passer telle quelle tant qu'il reste des relances
+  if ((etape === "confirmation" || etape === "transition") && !current().court && th.mots < CIBLE_MOTS / 2 && th.relances < th.max){
+    const f = localFollowUp([...st.log].reverse().find(x => x.who === "senior")?.text || "") || pick(RELANCES);
+    th.relances++; save(); return ask(f);
+  }
   if (current().court){
     if (etape === "transition"){ advance(); return say(r.reponse); }
     if (etape === "relance" && th.relances < 1){ th.relances++; save(); return ask(r.reponse); }
@@ -750,18 +829,55 @@ function applyStep(r, nWords, prive){
     if (th.relances >= th.max || tropDeRecadrages){
       // Plus de relance permise : on clôture avec la matière disponible
       if (th.mots === 0){ advance(true); save(); return askCurrent("Merci. Passons à la suite."); }
-      th.phase = "confirmation"; save(); return ask("Merci. " + confirmation());
+      return enterConfirmation("Merci.");
     }
     th.relances++; if (etape === "recadrage") th.recadrages++;
     save(); return ask(r.reponse);
   }
   if (etape === "transition"){
     // L'IA a voulu passer sans demander : on demande d'abord si la personne veut ajouter quelque chose
-    th.phase = "confirmation"; save(); return ask("Merci. " + confirmation());
+    return enterConfirmation("Merci.");
   }
   // etape === "confirmation"
-  th.phase = "confirmation"; save(); return ask(r.reponse);
+  return enterConfirmation("", r.reponse);
 }
+
+/* ---------- Étapes 3 et 4 de Léon : récapitulatif affiché, corrigeable, puis confirmation ---------- */
+async function enterConfirmation(ack, aiText){
+  const th = theme(); const qi = st.idx;
+  th.phase = "confirmation"; save();
+  if (!current().court){
+    if (vcfg.claudeKey){ thinking(true); await writeSynthesis(qi); thinking(false); }
+    const txt = st.syntheses?.[qi]?.texte || rawAnswers(qi);
+    if (txt){
+      showRecap(qi, txt);
+      th.recapN = st.log.filter(l => l.qi === qi && l.who === "senior").length; save();
+      const q = aiText || confirmation();
+      return ask(`${ack ? ack + " " : ""}Voici ce que je retiens, affiché à l'écran. Vous pouvez le corriger directement. ${q}`);
+    }
+  }
+  return ask(`${ack ? ack + " " : ""}${aiText || confirmation()}`);
+}
+function rawAnswers(qi){
+  return st.log.filter(l => l.qi === qi && l.who === "senior" && !l.prive && !l.demande && l.text.split(/\s+/).length >= 3).map(l => l.text.trim().replace(/^./, c => c.toUpperCase()).replace(/([^.!?…])$/, "$1.")).join(" ");
+}
+function showRecap(qi, txt){
+  $("recapText").value = txt; $("recap").hidden = false; $("recap").dataset.qi = qi;
+}
+function hideRecap(){ $("recap").hidden = true; }
+$("recapText").addEventListener("input", () => {
+  const qi = +$("recap").dataset.qi;
+  st.syntheses = st.syntheses || {};
+  st.syntheses[qi] = { ...(st.syntheses[qi] || { question: fill(FLAT[qi].q) }), texte: $("recapText").value, edite: true };
+  const l = st.log.find(x => x.who === "synthese" && x.qi === qi);
+  if (l) l.text = $("recapText").value;
+  else st.log.push({ who: "synthese", text: $("recapText").value, qi, question: fill(FLAT[qi].q), chapter: FLAT[qi].chapter, at: new Date().toISOString() });
+  save(); renderLog();
+});
+$("recapOk").onclick = () => {
+  if (theme().phase !== "confirmation") return hideRecap();
+  stopSilently(); snapshot(); advance(); save(); askCurrent(pick(["Très bien.", "Parfait.", "Entendu."]));
+};
 // Dit la réponse de l'IA ; en fin de liste, c'est la clôture de l'entretien (étape 5)
 function say(text){
   save();
@@ -823,8 +939,7 @@ function nameFollowUp(text){
   }
   m = text.match(RE_TITLE);
   if (m && !agent.includes(m[2])) return `Parlez-moi un peu plus de ${m[1][0].toUpperCase() + m[1].slice(1).toLowerCase()} ${m[2]}.`;
-  const n = properNames(text).find(x => !agent.includes(x));
-  return n ? `${pick(["Merci.", "Je vois."])} Vous avez mentionné ${n}. Pouvez-vous m'en dire un peu plus ?` : null;
+  return null;   // Léon : « vous avez dit France, pouvez-vous m'en dire plus ? » ne veut rien dire ; on ne relance plus sur un nom isolé
 }
 // Une piste à laquelle la personne a déjà répondu (mots importants déjà prononcés) n'est pas reposée
 function alreadyCovered(q){
@@ -852,16 +967,17 @@ function localFollowUp(text){
   if (words >= 6 && !has("nom")){ const f = nameFollowUp(text); if (f){ mark("nom"); return f; } }
   const year = /\b(1[89]|20)\d\d\b/.test(text) || /\b(ans|âge)\b/.test(text) || /\ben (quarante|cinquante|soixante|quatre-vingt)/i.test(text);
   const event = /(arriv|\bparti|\bné\b|\bnée\b|mari[ée]|rencontr|déménag|guerre|naissance|commencé|quitté|entré|embauch)/i.test(text);
-  if (event && !year && !reflexive && !has("date")){ mark("date"); return "Vous vous souvenez à peu près de l'année, ou de l'âge que vous aviez ?"; }
+  const naissance = /(\bné\b|\bnée\b|naissance|vu le jour|naquis)/i.test(text) || /né \?|vu le jour/.test(fill(cur.q));
+  if (event && !year && !reflexive && !naissance && !has("date")){ mark("date"); return "Vous vous souvenez à peu près de l'année, ou de l'âge que vous aviez ?"; }
   const feeling = /(heureu|triste|peur|fier|fière|joie|ému|pleur|\bri[rs]?\b|rires|aim|manqu|content|colère|honte)/i.test(text);
   const narrative = /\b(j'ai|on a|nous avons|on est|nous sommes|je suis|il a|elle a|ils ont)\b/i.test(text);
   if (words >= 15 && narrative && !feeling && !reflexive && !has("ressenti")){ mark("ressenti"); return pick(["Et qu'avez-vous ressenti à ce moment-là ?", "Comment avez-vous vécu cela ?"]); }
-  if (words < SHORT_WORDS && !reflexive && !has("plus")){ mark("plus"); return pick(RELANCES); }
-  // Une piste du chapitre pas encore posée, qui s'applique, et pas déjà racontée
+  // Une piste du chapitre pas encore posée, qui s'applique, et pas déjà racontée (plus directive qu'une relance générale)
   st.pistesUsed = st.pistesUsed || {};
   const piste = (cur.pistes || []).filter(applies).map(p => p.q).find(p => !st.pistesUsed[p] && !alreadyCovered(p));
   if (piste && !has("piste")){ mark("piste"); st.pistesUsed[piste] = 1; return `${pick(["Merci.", "Je vois.", "C'est précieux."])} ${piste}`; }
-  if (!reflexive && !has("detail")){ mark("detail"); return "Y a-t-il un détail qui vous revient, une odeur, un bruit, un visage ?"; }
+  if (!reflexive && !has("detail")){ mark("detail"); return "Racontez-moi une scène précise : où étiez-vous, qui était là, qu'est-ce qu'on entendait ?"; }
+  for (let k = 0; k < RELANCES.length; k++){ const r = RELANCES[k]; if (!has("g" + k)){ mark("g" + k); return r; } }
   return null;
 }
 function pick(a){ return a[Math.floor(Math.random() * a.length)]; }
@@ -881,8 +997,10 @@ DÉROULÉ POUR CHAQUE QUESTION DU FIL (le repère vous dit où vous en êtes)
 2. Relancer selon la richesse de la matière. La cible est d'environ 10 lignes de matière utile, soit environ 130 mots au total sur cette question.
    - Si la première réponse était déjà riche : une seule relance ciblée (un détail, une anecdote, ou un lien avec un souvenir déjà raconté).
    - Sinon : des relances bienveillantes qui rebondissent sur les mots de la personne (« Vous avez parlé de… »), jusqu'à atteindre la cible, et jamais plus que le nombre de relances restantes indiqué.
-   Les relances portent sur ce qui vient d'être raconté : quand, où, qui, comment s'appelait-il, un détail sensoriel, un ressenti, la suite de l'histoire. Pour un événement sans date, demandez à l'occasion l'année ou l'âge approximatif.
-3. Quand la cible est atteinte ou qu'il ne reste plus de relance : etape « confirmation ». Demandez avec naturel si la personne souhaite ajouter quelque chose avant de passer à la suite (ou avant de terminer, si c'est la dernière question). Variez la formule.
+   Tant que la cible n'est pas atteinte et qu'il reste des relances, vous devez relancer (sauf joker) : une réponse courte ne suffit pas.
+   Les relances doivent être directives et guider la personne : proposez un angle précis et concret, tiré de ce qu'elle vient de dire ou de la question, qui l'aide à raconter une scène (« Décrivez-moi la cuisine de votre grand-mère : qu'est-ce qu'on y préparait le dimanche ? », « Comment avez-vous annoncé la nouvelle à vos parents ? »). Interdit : les relances vagues du type « vous avez dit France, pouvez-vous m'en dire plus ? » ou « pouvez-vous développer ? ». Ne relancez pas sur un mot isolé (un pays, une ville, une année) sans dire ce que vous voulez savoir.
+   Les relances portent sur ce qui vient d'être raconté : quand, où, qui, comment s'appelait-il, un détail sensoriel, un ressenti, la suite de l'histoire. Pour un événement sans date, demandez à l'occasion l'année ou l'âge approximatif, jamais pour la naissance elle-même.
+3. Quand la cible est atteinte ou qu'il ne reste plus de relance : etape « confirmation ». Un récapitulatif de sa réponse s'affiche alors à l'écran (vous n'avez pas à le lire). Demandez avec naturel si la personne souhaite corriger ou ajouter quelque chose avant de passer à la suite (ou avant de terminer, si c'est la dernière question). Variez la formule.
 4. Quand la personne répond à cette question de confirmation : accueillez en une courte phrase ce qu'elle ajoute éventuellement, puis faites la transition vers la question suivante, reformulée avec vos mots. etape « transition ».
 5. S'il n'y a plus de question suivante, la transition est la clôture de l'entretien : remerciez chaleureusement pour la confiance et la richesse des souvenirs, évoquez un ou deux fils rouges qui se sont dégagés (une personne, un lieu, une valeur qui revient), et dites clairement que l'entretien est terminé. Ensuite, si la personne parle encore, répondez brièvement et courtoisement sans poser de nouvelle question.
 Les questions marquées « courte » (le prénom, par exemple) n'appellent ni relance obligatoire ni confirmation : accueillez la réponse et passez directement à la suite (etape « transition »), sauf si la réponse n'est pas claire.
@@ -895,6 +1013,7 @@ MÉMOIRE TRANSVERSALE
 - Si une réponse contredit la fiche (une date, un âge, une durée, un ordre), demandez gentiment laquelle est la bonne, sans corriger la personne.
 
 CAS PARTICULIERS (à traiter avant le déroulé)
+- Demande de précision : si la personne ne comprend pas la question ou demande ce que vous voulez dire (« c'est-à-dire ? », « dans quel sens ? »), ce n'est pas une réponse. Reformulez la question plus simplement, avec un exemple concret, sans compter de relance. etape « precision ».
 - Hors-sujet : si la personne s'éloigne nettement de la question, accueillez d'abord avec bienveillance ce qu'elle vient de raconter (surtout une anecdote personnelle), puis ramenez-la en douceur vers l'angle de la question. etape « recadrage », hors_sujet true. Cela compte comme une relance. Au troisième hors-sujet, n'insistez pas : etape « confirmation ». Une digression qui raconte un vrai souvenir de sa vie n'est pas perdue pour le livre : ne la traitez pas comme une faute.
 - Joker : si la personne ne souhaite pas répondre, n'a pas de souvenir ou n'est pas concernée (par exemple pas d'enfants), n'insistez jamais : accusez réception avec légèreté et bienveillance, puis posez directement la question suivante. etape « joker ».
 - Émotion ou deuil : accueillez avec délicatesse, ne creusez pas la douleur ; proposez un souvenir heureux lié à la personne évoquée, ou de passer à autre chose.
@@ -902,7 +1021,8 @@ CAS PARTICULIERS (à traiter avant le déroulé)
 - Si la personne dit ne pas avoir de conjoint, d'enfants ou de petits-enfants, ne posez aucune question sur ce sujet et cochez le champ correspondant ; le repère vous donne alors la question de remplacement pour la transition.
 
 CHAMPS À REMPLIR
-- etape : relance, recadrage, confirmation, transition ou joker, selon ce que fait votre réponse.
+- etape : relance, recadrage, precision, confirmation, transition ou joker, selon ce que fait votre réponse.
+- transcription_corrigee : la dernière réponse de la personne telle qu'elle l'a dite, avec la ponctuation (points, virgules, majuscules) et l'orthographe rétablies. La reconnaissance vocale fait des erreurs : corrigez les mots manifestement mal entendus (homophones, noms propres déjà connus dans la fiche, écrits comme dans la fiche), sans rien reformuler, ajouter ou retirer. Chaîne vide si la réponse est confidentielle.
 - faits_nouveaux : les faits nouveaux et vérifiables de la dernière réponse, en notes très courtes (personnes et liens, lieux, dates, métiers, événements), par exemple « Mariage avec Monique : 20 avril 1963, église Saint-Gohard ». Jamais un fait d'un passage confidentiel. Liste vide s'il n'y a rien de nouveau.`;
 
 function claudeMessages(nWords){
@@ -926,7 +1046,7 @@ function claudeMessages(nWords){
   const faits = (st.faits || []).map(f => "- " + f).join("\n") || "(encore vide)";
   const th = theme();
   const etat = th.phase === "confirmation"
-    ? "Étape en cours : la personne répond à votre question de confirmation (« souhaitez-vous ajouter quelque chose ? »). Accueillez son éventuel ajout puis faites la transition (etape transition)."
+    ? "Étape en cours : la personne répond à votre question de confirmation (« souhaitez-vous corriger ou ajouter quelque chose ? »), son récapitulatif est à l'écran. Accueillez son éventuel ajout puis faites la transition (etape transition)."
     : `Étape en cours : écoute et relances.
 Mots utiles déjà recueillis sur cette question avant la dernière réponse : ${th.mots} ; dernière réponse : ${nWords} mots ; cible : environ ${CIBLE_MOTS} mots.
 Relances déjà faites : ${th.relances} sur ${th.max} permises${th.max === MAX_RELANCES_RICHE ? " (première réponse déjà riche)" : ""} ; recadrages déjà faits : ${th.recadrages} sur ${MAX_RECADRAGES}.
@@ -985,10 +1105,11 @@ async function claudeTurn(nWords){
         effort: "low",
         format: { type: "json_schema", schema: {
           type: "object", additionalProperties: false,
-          required: ["reponse", "etape", "hors_sujet", "prenom", "confidentiel", "faits_nouveaux", "sans_conjoint", "sans_enfants", "sans_petits_enfants"],
+          required: ["reponse", "etape", "hors_sujet", "transcription_corrigee", "prenom", "confidentiel", "faits_nouveaux", "sans_conjoint", "sans_enfants", "sans_petits_enfants"],
           properties: {
             reponse: { type: "string", description: "Ce que Storytell dit à voix haute maintenant." },
-            etape: { type: "string", enum: ["relance", "recadrage", "confirmation", "transition", "joker"], description: "relance : creuser la même question ; recadrage : ramener vers la question après un hors-sujet ; confirmation : demander s'il souhaite ajouter quelque chose ; transition : passer à la question suivante (ou clore l'entretien) ; joker : la personne ne veut ou ne peut pas répondre, on passe à la question suivante." },
+            transcription_corrigee: { type: "string", description: "La dernière réponse de la personne, ponctuée et sans fautes, mêmes mots." },
+            etape: { type: "string", enum: ["relance", "recadrage", "precision", "confirmation", "transition", "joker"], description: "precision : la personne demande ce que veut dire la question, vous la reformulez ; relance : creuser la même question ; recadrage : ramener vers la question après un hors-sujet ; confirmation : demander s'il souhaite ajouter quelque chose ; transition : passer à la question suivante (ou clore l'entretien) ; joker : la personne ne veut ou ne peut pas répondre, on passe à la question suivante." },
             hors_sujet: { type: "boolean", description: "true si la dernière réponse s'éloigne nettement de la question posée." },
             prenom: { type: "string", description: "Le nom d'usage de la personne s'il est connu, sinon chaîne vide." },
             confidentiel: { type: "string", enum: ["non", "derniere_reponse", "deux_dernieres_reponses"], description: "La personne demande-t-elle que ce passage ne figure pas dans le livre ? deux_dernieres_reponses si sa demande porte sur ce qu'elle a dit juste avant." },
@@ -1029,7 +1150,7 @@ function plausibleName(n){ return !!n && n.length <= 40 && n.split(/\s+/).length
 
 function goBack(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx = prevIdx(Math.max(0, st.idx - 1)); newTheme(); save(); askCurrent("D'accord, revenons à la question d'avant."); }
 function skip(){ stopSilently(); st.relanced = false; advance(theme().mots === 0); save(); askCurrent("Pas de souci, passons à la suite."); }
-function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
+function stopSilently(){ if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; armed = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
 
 function finish(){
   $("chap").textContent = "Fin de l'entretien";
@@ -1043,12 +1164,34 @@ function setButton(speaking){
   b.disabled = !!speaking;
   if (!st.started) b.textContent = "▶ Commencer";
   else if (speaking) b.textContent = "… je parle";
+  else if (armed) b.textContent = "… un instant";
   else if (listening) b.textContent = "✔ J'ai fini de répondre";
   else if (st.idx >= FLAT.length) b.textContent = "Entretien terminé";
-  else b.textContent = "🎤 Appuyez pour parler";
+  else b.textContent = "🎤 Appuyez pour répondre";
 }
 
+// Vérifie la clé par un tout petit appel (quelques centimes de centime)
+async function testClaudeKey(key){
+  const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2026-10-21",
+               "anthropic-beta": "server-side-fallback-2026-07-01", "anthropic-dangerous-direct-browser-access": "true" },
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 5, fallbacks: "default", messages: [{ role: "user", content: "Bonjour" }] }) });
+  if (r.status === 401) throw new Error("clé refusée : vérifiez qu'elle est complète");
+  if (!r.ok) throw new Error("erreur " + r.status + " " + (await r.text()).slice(0, 120));
+}
+let sansIA = false;
+$("aiGo").onclick = async () => {
+  const k = $("aiKey2").value.trim();
+  if (!k){ $("aiGateStatus").textContent = "Collez d'abord la clé."; return; }
+  $("aiGateStatus").textContent = "Je vérifie la clé…";
+  try { await testClaudeKey(k); }
+  catch(e){ $("aiGateStatus").textContent = "La clé ne fonctionne pas (" + e.message + ")."; return; }
+  vcfg.claudeKey = k; saveVcfg(); $("aiKey").value = k; refreshAiStatus();
+  $("aiGate").hidden = true; $("main").onclick();
+};
+$("aiSkip").onclick = () => { sansIA = true; $("aiGate").hidden = true; $("main").onclick(); };
 $("main").onclick = () => {
+  if (!st.started && !vcfg.claudeKey && !sansIA){ $("aiGate").hidden = false; $("aiKey2").focus(); return; }
   if (!st.started){
     st.started = true; save(); unlockAudio(); if (!IOS) ensureEngine();
     const resume = st.log.length > 0;
@@ -1057,8 +1200,9 @@ $("main").onclick = () => {
                   : askCurrent("Bonjour ! Je suis ravie de vous écouter. Prenez tout votre temps, il n'y a pas de mauvaise réponse.");
   }
   unlockAudio();
-  if (listening) stopListening(); else if (st.idx < FLAT.length) startListening(true);
+  if (listening) stopListening(); else if (!armed && st.idx < FLAT.length) startListening(true);
 };
+$("redo").onclick = redo;
 $("repeat").onclick = () => { unlockAudio(); stopSilently(); ask($("question").textContent, { noLog: true }); };
 $("back").onclick = goBack;
 $("skip").onclick = skip;
@@ -1073,8 +1217,15 @@ $("reset").onclick = () => { if (confirm("Effacer toute la conversation ?")){ lo
 function renderLog(){
   $("log").innerHTML = st.log.map(l => l.who === "synthese"
     ? `<p class="syn"><b>Formulation retenue pour « ${escapeHtml(l.question || "")} » :</b><br>${escapeHtml(l.text).replace(/\n/g, "<br>")}</p>`
-    : `<p class="${l.who === "agent" ? "a" : ""}"><b>${l.who === "agent" ? "Storytell" : (st.nom || "Vous")} :</b> ${escapeHtml(l.text)}</p>`).join("");
+    : l.who === "agent" ? `<p class="a"><b>Storytell :</b> ${escapeHtml(l.text)}</p>`
+    : `<p class="s"><b>${escapeHtml(st.nom || "Vous")} :</b> <span data-i="${st.log.indexOf(l)}" ${l.prive ? "" : 'contenteditable="true" title="Cliquez pour corriger"'}>${escapeHtml(l.text)}</span></p>`).join("");
 }
+// Corriger une réponse dans la transcription (un nom propre mal compris, par exemple) : cliquer dessus et taper
+$("log").addEventListener("focusout", e => {
+  const i = e.target.dataset?.i; if (i == null) return;
+  const l = st.log[+i]; const v = e.target.textContent.trim();
+  if (l && !l.prive && v && v !== l.text){ l.brut = l.brut || l.text; l.text = v; save(); }
+});
 function escapeHtml(s){ return s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
 
 function download(name, content, type){
@@ -1129,8 +1280,9 @@ function dropSynthesis(qi){
 }
 async function writeSynthesis(qi){
   if (!vcfg.claudeKey) return;
-  const lines = st.log.filter(l => l.qi === qi && (l.who === "agent" || l.who === "senior"));
+  const lines = st.log.filter(l => l.qi === qi && (l.who === "agent" || l.who === "senior") && !l.demande);
   const said = lines.filter(l => l.who === "senior" && !l.prive).map(l => l.text).join(" ");
+  const base = st.syntheses?.[qi]?.edite ? st.syntheses[qi].texte : "";
   if (said.split(/\s+/).filter(Boolean).length < 15) return;   // presque rien dit : pas de formulation
   const nom = st.nom || "La personne";
   const echange = lines.map(l => `${l.who === "agent" ? "Storytell" : nom} : ${l.text}`).join("\n");
@@ -1140,12 +1292,14 @@ async function writeSynthesis(qi){
   const prive0 = nPrive();
   try {
     const out = await callClaude({ system: SYNTH_RULES, maxTokens: 3000, effort: "low", schema: SYNTH_SCHEMA,
-      messages: [{ role: "user", content: `Fiche des faits clés de tout l'entretien :\n${faits}\n\nQuestion : ${question}\n\nÉchange oral sur cette question :\n${echange}\n\nRédigez la réponse finale à cette question.` }] });
+      messages: [{ role: "user", content: `Fiche des faits clés de tout l'entretien :\n${faits}\n\nQuestion : ${question}\n\nÉchange oral sur cette question :\n${echange}\n\n` + (base
+        ? `La personne a déjà relu et corrigé ce texte (ses corrections de noms, de lieux et de dates font foi) :\n${base}\n\nComplétez-le avec ce qu'elle a ajouté ensuite dans l'échange, sans rien retirer de ses corrections.`
+        : `Rédigez la réponse finale à cette question.`) }] });
     // la personne a pu rendre un passage confidentiel pendant la rédaction
     if (nPrive() !== prive0) return;
     dropSynthesis(qi);
     st.syntheses = st.syntheses || {};
-    st.syntheses[qi] = { question, texte: out.texte, assez: out.assez_de_matiere };
+    st.syntheses[qi] = { question, texte: out.texte, assez: out.assez_de_matiere, edite: !!base };
     st.log.push({ who: "synthese", text: out.texte, qi, question, chapter: FLAT[qi].chapter, at: new Date().toISOString() });
     save(); renderLog();
   } catch(e){ console.warn("Formulation retenue non rédigée :", e); }
@@ -1154,7 +1308,7 @@ async function writeSynthesis(qi){
 function transcriptForBook(){
   let chap = "", out = "";
   const nom = st.nom || "La personne";
-  for (const l of st.log.filter(l => l.who !== "synthese")){
+  for (const l of st.log.filter(l => l.who !== "synthese" && !l.demande)){
     if (l.chapter !== chap){ chap = l.chapter; out += `\n== ${chap} ==\n`; }
     out += `${l.who === "agent" ? "Storytell" : nom} : ${l.text}\n`;
   }
@@ -1190,7 +1344,7 @@ async function writeBook(progress){
   const faits = (st.faits || []).map(f => "- " + f).join("\n") || "(aucune)";
   const syn = Object.values(st.syntheses || {}).map(x => `« ${x.question} »\n${x.texte}`).join("\n\n");
   const intro = `Fiche des faits clés :\n${faits}\n\nTranscription complète :\n${transcript}`
-    + (syn ? `\n\nFormulations retenues question par question (premiers jets au « je », utiles pour le ton et les expressions ; en cas de doute, la transcription fait foi) :\n${syn}` : "");
+    + (syn ? `\n\nFormulations retenues question par question (premiers jets au « je », relus et parfois corrigés par la personne : l'orthographe des noms, lieux et dates qu'elles contiennent fait foi ; pour le reste, la transcription fait foi) :\n${syn}` : "");
   progress("Je prépare le plan du livre…");
   const plan = await callClaude({ system: WRITER_RULES, maxTokens: 4000, effort: "medium", schema: PLAN_SCHEMA,
     messages: [{ role: "user", content: intro + "\n\nProposez le plan du livre : 6 à 12 chapitres chronologiques (de la naissance et des racines jusqu'à aujourd'hui, puis un dernier chapitre sur ce que la personne veut transmettre), et une liste de repères datés pour une frise en fin de livre (seulement les dates sûres)." }] });
@@ -1379,7 +1533,11 @@ $("vTest").onclick = () => { unlockAudio(); $("vSave").onclick(); speak("Bonjour
 refreshVoiceStatus();
 $("aiKey").value = vcfg.claudeKey || "";
 function refreshAiStatus(){ $("aiStatus").textContent = vcfg.claudeKey ? "Conversation intelligente activée." : "Conversation intelligente désactivée (relances simples)."; }
-$("aiSave").onclick = () => { vcfg.claudeKey = $("aiKey").value.trim(); saveVcfg(); refreshAiStatus(); };
+$("aiSave").onclick = async () => {
+  const k = $("aiKey").value.trim();
+  if (k){ $("aiStatus").textContent = "Je vérifie la clé…"; try { await testClaudeKey(k); } catch(e){ $("aiStatus").textContent = "La clé ne fonctionne pas (" + e.message + ")."; return; } }
+  vcfg.claudeKey = k; saveVcfg(); refreshAiStatus();
+};
 refreshAiStatus();
 $("vProvider").addEventListener("change", loadElVoices);
 $("vKey").addEventListener("change", loadElVoices);
