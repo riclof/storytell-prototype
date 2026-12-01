@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Racontez-moi</title>
 <!--
-  Prototype Storytell v1.2 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v1.3 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  v1.3 (01/12/2026) : retours de Léon sur la v1.2 avec IA. « Oui, je veux ajouter » ne fait plus passer à la suite :
+    Storytell écoute l'ajout, complète le récapitulatif et redemande, jusqu'à « non » ou « C'est bon ».
+    Livre : chaque point « à vérifier » a un bouton Répondre (voix ou clavier) ; la réponse est intégrée au chapitre
+    par Claude et gardée pour les prochaines rédactions. Plus de longueur maximale dans la rédaction (10 lignes minimum).
   v1.2 (30/11/2026) : retours de test de Léon. Micro ouvert seulement quand la personne appuie (elle peut réfléchir),
     bouton vert seulement quand le micro écoute vraiment ; « Recommencer ma réponse » ; ponctuation et orthographe
     de la réponse corrigées par l'IA ; récapitulatif de la réponse affiché et corrigeable avant de passer à la suite ;
@@ -361,6 +365,7 @@ const CONFIRMATIONS = ["Souhaitez-vous ajouter quelque chose avant que nous pass
   "Y a-t-il autre chose qui vous revient à ce sujet, avant que nous continuions ?",
   "Voulez-vous compléter quelque chose avant que nous changions de sujet ?"];
 const RE_PRECISION = /(c'est-à-dire|c'est à dire|je ne comprends pas|je n'ai pas compris|j'ai pas compris|qu'est-ce que vous voulez dire|que voulez-vous dire|vous voulez dire quoi|pouvez-vous reformuler|reformulez|dans quel sens|comment ça \?|quelle question|vous pouvez répéter la question|je ne vois pas ce que)/i;
+const RE_OUI_SEUL = /^(oui|oui oui|ah oui|si|bien sûr|volontiers|attendez|un instant|euh oui|oui,? (attendez|un instant|je (voudrais|veux|vais)|j'aimerais|il y a|une chose|quelque chose))\b/i;
 const RE_RIEN = /^(non|non merci|rien|c'est tout|ça ira|ça va|je crois que c'est tout|je pense que c'est tout|pas vraiment|non,? c'est bon|c'est bon|on peut continuer|continuons|passons)\b/i;
 
 /* ---------- État (sauvegardé dans le navigateur) ---------- */
@@ -759,11 +764,17 @@ async function handleAnswer(text, typed){
   }
   // 2) Sans IA : règles simples
   if (prive){ advance(th.mots === 0); save(); return askCurrent("C'est entendu, cela restera entre nous et n'apparaîtra pas dans le livre."); }
-  // Étape 3 de Léon : la personne répond à « souhaitez-vous ajouter quelque chose ? » ; dans tous les cas on passe à la suite
+  // Étape 3 de Léon : la personne répond à « souhaitez-vous ajouter quelque chose ? »
+  // « non » → suite ; « oui » tout court → on l'écoute ; un ajout → on complète le récapitulatif et on redemande
   if (th.phase === "confirmation"){
-    const ajout = !(RE_RIEN.test(t) && nWords < 10);
-    advance(); save();
-    return askCurrent(ajout ? pick(["Merci pour cet ajout, c'est précieux.", "Merci, je l'ajoute à votre histoire."]) : pick(["Très bien.", "Entendu.", "D'accord."]));
+    if (RE_RIEN.test(t) && nWords < 10){ advance(); save(); return askCurrent(pick(["Très bien.", "Entendu.", "D'accord."])); }
+    if (RE_OUI_SEUL.test(t) && nWords < 7){ save(); return ask(pick(["Je vous écoute. Que souhaitez-vous ajouter ?", "Bien sûr, je vous écoute."])); }
+    th.mots += nWords;
+    const qi = st.idx, prev = st.syntheses?.[qi];
+    const txt = prev?.edite ? (prev.texte.trim() + " " + text.trim().replace(/^./, c => c.toUpperCase()).replace(/([^.!?…])$/, "$1.")) : rawAnswers(qi);
+    if (prev?.edite){ st.syntheses[qi].texte = txt; const l = st.log.find(x => x.who === "synthese" && x.qi === qi); if (l) l.text = txt; }
+    showRecap(qi, txt); th.recapN = st.log.filter(l => l.qi === qi && l.who === "senior").length; save(); renderLog();
+    return ask("Merci, je l'ai ajouté au texte à l'écran. " + pick(["Souhaitez-vous ajouter autre chose ?", "Y a-t-il autre chose qui vous revient ?"]));
   }
   // Joker : on n'insiste jamais
   if (RE_REFUS.test(t) && nWords < 15){ advance(th.mots === 0); save(); return askCurrent("Bien sûr, c'est votre jardin secret. Passons à la suite."); }
@@ -807,11 +818,16 @@ function applyStep(r, nWords, prive){
   }
   if (etape === "precision") etape = "transition";
   if (prive && etape !== "joker") etape = th.mots > 0 ? "confirmation" : "joker";
-  // Réponse à la question de confirmation : on passe toujours à la suite
+  // Réponse à la question de confirmation : on ne passe à la suite que si la personne n'a plus rien à ajouter
   if (th.phase === "confirmation"){
     if (etape === "transition" || etape === "joker"){ advance(); return say(r.reponse); }
-    advance(); save(); return askCurrent("Merci.");
+    const t = ([...st.log].reverse().find(x => x.who === "senior")?.text || "").toLowerCase().trim();
+    if (RE_RIEN.test(t) && nWords < 10){ advance(); save(); return askCurrent(pick(["Très bien.", "Entendu."])); }
+    const vraiAjout = nWords >= 4 && !(RE_OUI_SEUL.test(t) && nWords < 7);
+    if (!vraiAjout){ save(); return ask(r.reponse || "Je vous écoute. Que souhaitez-vous ajouter ?"); }
+    return addToRecap(nWords, r.reponse);
   }
+  if (etape === "ajout") etape = "relance";
   if (etape === "joker"){ advance(th.mots === 0); return say(r.reponse); }
   if (!r.hors_sujet) th.mots += nWords;
   // Léon : une réponse trop courte ne doit pas passer telle quelle tant qu'il reste des relances
@@ -840,6 +856,18 @@ function applyStep(r, nWords, prive){
   }
   // etape === "confirmation"
   return enterConfirmation("", r.reponse);
+}
+
+// Un ajout après le récapitulatif : le texte à l'écran est complété, puis on redemande
+async function addToRecap(nWords, aiText){
+  const th = theme(), qi = st.idx;
+  th.mots += nWords;
+  thinking(true); await writeSynthesis(qi); thinking(false);
+  const txt = st.syntheses?.[qi]?.texte || rawAnswers(qi);
+  if (txt) showRecap(qi, txt);
+  th.recapN = st.log.filter(l => l.qi === qi && l.who === "senior").length; save();
+  const q = aiText && /\?\s*$/.test(aiText) ? aiText : "Merci. Souhaitez-vous ajouter autre chose ?";
+  return ask("J'ai complété le texte à l'écran. " + q);
 }
 
 /* ---------- Étapes 3 et 4 de Léon : récapitulatif affiché, corrigeable, puis confirmation ---------- */
@@ -1001,7 +1029,11 @@ DÉROULÉ POUR CHAQUE QUESTION DU FIL (le repère vous dit où vous en êtes)
    Les relances doivent être directives et guider la personne : proposez un angle précis et concret, tiré de ce qu'elle vient de dire ou de la question, qui l'aide à raconter une scène (« Décrivez-moi la cuisine de votre grand-mère : qu'est-ce qu'on y préparait le dimanche ? », « Comment avez-vous annoncé la nouvelle à vos parents ? »). Interdit : les relances vagues du type « vous avez dit France, pouvez-vous m'en dire plus ? » ou « pouvez-vous développer ? ». Ne relancez pas sur un mot isolé (un pays, une ville, une année) sans dire ce que vous voulez savoir.
    Les relances portent sur ce qui vient d'être raconté : quand, où, qui, comment s'appelait-il, un détail sensoriel, un ressenti, la suite de l'histoire. Pour un événement sans date, demandez à l'occasion l'année ou l'âge approximatif, jamais pour la naissance elle-même.
 3. Quand la cible est atteinte ou qu'il ne reste plus de relance : etape « confirmation ». Un récapitulatif de sa réponse s'affiche alors à l'écran (vous n'avez pas à le lire). Demandez avec naturel si la personne souhaite corriger ou ajouter quelque chose avant de passer à la suite (ou avant de terminer, si c'est la dernière question). Variez la formule.
-4. Quand la personne répond à cette question de confirmation : accueillez en une courte phrase ce qu'elle ajoute éventuellement, puis faites la transition vers la question suivante, reformulée avec vos mots. etape « transition ».
+4. Quand la personne répond à cette question de confirmation :
+   - si elle dit vouloir ajouter quelque chose sans l'avoir encore dit (« oui », « oui, attendez », « il y a une chose »), invitez-la simplement à parler, sans passer à la suite : etape « ajout » ;
+   - si elle ajoute quelque chose, remerciez en reprenant un élément précis de son ajout, puis demandez si elle souhaite ajouter autre chose : etape « ajout » (le texte à l'écran est complété) ;
+   - seulement quand elle n'a plus rien à ajouter (« non », « c'est tout »), faites la transition vers la question suivante, reformulée avec vos mots : etape « transition ».
+   Il n'y a pas de limite au nombre d'ajouts : si la personne a envie de s'attarder sur une question, laissez-la faire.
 5. S'il n'y a plus de question suivante, la transition est la clôture de l'entretien : remerciez chaleureusement pour la confiance et la richesse des souvenirs, évoquez un ou deux fils rouges qui se sont dégagés (une personne, un lieu, une valeur qui revient), et dites clairement que l'entretien est terminé. Ensuite, si la personne parle encore, répondez brièvement et courtoisement sans poser de nouvelle question.
 Les questions marquées « courte » (le prénom, par exemple) n'appellent ni relance obligatoire ni confirmation : accueillez la réponse et passez directement à la suite (etape « transition »), sauf si la réponse n'est pas claire.
 
@@ -1021,7 +1053,7 @@ CAS PARTICULIERS (à traiter avant le déroulé)
 - Si la personne dit ne pas avoir de conjoint, d'enfants ou de petits-enfants, ne posez aucune question sur ce sujet et cochez le champ correspondant ; le repère vous donne alors la question de remplacement pour la transition.
 
 CHAMPS À REMPLIR
-- etape : relance, recadrage, precision, confirmation, transition ou joker, selon ce que fait votre réponse.
+- etape : relance, recadrage, precision, confirmation, ajout, transition ou joker, selon ce que fait votre réponse.
 - transcription_corrigee : la dernière réponse de la personne telle qu'elle l'a dite, avec la ponctuation (points, virgules, majuscules) et l'orthographe rétablies. La reconnaissance vocale fait des erreurs : corrigez les mots manifestement mal entendus (homophones, noms propres déjà connus dans la fiche, écrits comme dans la fiche), sans rien reformuler, ajouter ou retirer. Chaîne vide si la réponse est confidentielle.
 - faits_nouveaux : les faits nouveaux et vérifiables de la dernière réponse, en notes très courtes (personnes et liens, lieux, dates, métiers, événements), par exemple « Mariage avec Monique : 20 avril 1963, église Saint-Gohard ». Jamais un fait d'un passage confidentiel. Liste vide s'il n'y a rien de nouveau.`;
 
@@ -1046,7 +1078,7 @@ function claudeMessages(nWords){
   const faits = (st.faits || []).map(f => "- " + f).join("\n") || "(encore vide)";
   const th = theme();
   const etat = th.phase === "confirmation"
-    ? "Étape en cours : la personne répond à votre question de confirmation (« souhaitez-vous corriger ou ajouter quelque chose ? »), son récapitulatif est à l'écran. Accueillez son éventuel ajout puis faites la transition (etape transition)."
+    ? "Étape en cours : la personne répond à votre question de confirmation (« souhaitez-vous corriger ou ajouter quelque chose ? »), son récapitulatif est à l'écran. Si elle veut ajouter ou ajoute quelque chose : etape ajout (on reste sur cette question). Seulement si elle n'a plus rien à ajouter : etape transition."
     : `Étape en cours : écoute et relances.
 Mots utiles déjà recueillis sur cette question avant la dernière réponse : ${th.mots} ; dernière réponse : ${nWords} mots ; cible : environ ${CIBLE_MOTS} mots.
 Relances déjà faites : ${th.relances} sur ${th.max} permises${th.max === MAX_RELANCES_RICHE ? " (première réponse déjà riche)" : ""} ; recadrages déjà faits : ${th.recadrages} sur ${MAX_RECADRAGES}.
@@ -1109,7 +1141,7 @@ async function claudeTurn(nWords){
           properties: {
             reponse: { type: "string", description: "Ce que Storytell dit à voix haute maintenant." },
             transcription_corrigee: { type: "string", description: "La dernière réponse de la personne, ponctuée et sans fautes, mêmes mots." },
-            etape: { type: "string", enum: ["relance", "recadrage", "precision", "confirmation", "transition", "joker"], description: "precision : la personne demande ce que veut dire la question, vous la reformulez ; relance : creuser la même question ; recadrage : ramener vers la question après un hors-sujet ; confirmation : demander s'il souhaite ajouter quelque chose ; transition : passer à la question suivante (ou clore l'entretien) ; joker : la personne ne veut ou ne peut pas répondre, on passe à la question suivante." },
+            etape: { type: "string", enum: ["relance", "recadrage", "precision", "confirmation", "ajout", "transition", "joker"], description: "ajout : après la question de confirmation, la personne veut ajouter ou vient d'ajouter quelque chose, on reste sur la même question ; precision : la personne demande ce que veut dire la question, vous la reformulez ; relance : creuser la même question ; recadrage : ramener vers la question après un hors-sujet ; confirmation : demander s'il souhaite ajouter quelque chose ; transition : passer à la question suivante (ou clore l'entretien) ; joker : la personne ne veut ou ne peut pas répondre, on passe à la question suivante." },
             hors_sujet: { type: "boolean", description: "true si la dernière réponse s'éloigne nettement de la question posée." },
             prenom: { type: "string", description: "Le nom d'usage de la personne s'il est connu, sinon chaîne vide." },
             confidentiel: { type: "string", enum: ["non", "derniere_reponse", "deux_dernieres_reponses"], description: "La personne demande-t-elle que ce passage ne figure pas dans le livre ? deux_dernieres_reponses si sa demande porte sur ce qu'elle a dit juste avant." },
@@ -1266,7 +1298,7 @@ Règles impératives :
 const SYNTH_RULES = `Vous rédigez, pour le livre de la vie d'une personne âgée, la réponse finale à une question d'entretien, à partir de l'échange oral correspondant.
 Règles impératives :
 - Première personne du singulier (« je »), comme une interview publiée dans un magazine, mais sans les questions de l'interviewer.
-- Longueur : au moins 10 lignes (environ 130 à 150 mots) quand la matière le permet, davantage si elle est riche. N'inventez jamais rien pour allonger : aucun fait, nom, date ou sentiment qui n'a pas été dit. Si la matière est trop mince, écrivez plus court et mettez assez_de_matiere à false.
+- Longueur : au moins 10 lignes (environ 130 à 150 mots) quand la matière le permet, et aucune limite supérieure : si la personne a beaucoup raconté, tout doit y figurer. N'inventez jamais rien pour allonger : aucun fait, nom, date ou sentiment qui n'a pas été dit. Si la matière est trop mince, écrivez plus court et mettez assez_de_matiere à false.
 - Fidélité stylistique, essentielle : retirez les hésitations orales (euh, répétitions inutiles, syntaxe trop bancale) pour un texte propre et fluide, mais gardez précieusement les tics de langage positifs, les expressions imagées, le niveau de langue, l'humour et la façon unique de dire les choses. On doit reconnaître la personne en la lisant.
 - Si un lien avec un souvenir déjà raconté a été confirmé (fiche des faits), intégrez-le naturellement (« comme je le disais… »), en gardant les mêmes noms et lieux, sans que le texte perde son autonomie.
 - Les passages « [Passage confidentiel retiré…] » n'existent pas : aucune allusion.`;
@@ -1291,7 +1323,7 @@ async function writeSynthesis(qi){
   const nPrive = () => st.log.filter(l => l.qi === qi && l.who === "senior" && l.prive).length;
   const prive0 = nPrive();
   try {
-    const out = await callClaude({ system: SYNTH_RULES, maxTokens: 3000, effort: "low", schema: SYNTH_SCHEMA,
+    const out = await callClaude({ system: SYNTH_RULES, maxTokens: 8000, effort: "low", schema: SYNTH_SCHEMA,
       messages: [{ role: "user", content: `Fiche des faits clés de tout l'entretien :\n${faits}\n\nQuestion : ${question}\n\nÉchange oral sur cette question :\n${echange}\n\n` + (base
         ? `La personne a déjà relu et corrigé ce texte (ses corrections de noms, de lieux et de dates font foi) :\n${base}\n\nComplétez-le avec ce qu'elle a ajouté ensuite dans l'échange, sans rien retirer de ses corrections.`
         : `Rédigez la réponse finale à cette question.`) }] });
@@ -1305,6 +1337,9 @@ async function writeSynthesis(qi){
   } catch(e){ console.warn("Formulation retenue non rédigée :", e); }
 }
 
+function complementsTxt(){
+  return (st.complements || []).map(c => `- Question de relecture : ${c.point}\n  Réponse de la personne : ${c.reponse}`).join("\n");
+}
 function transcriptForBook(){
   let chap = "", out = "";
   const nom = st.nom || "La personne";
@@ -1343,7 +1378,9 @@ async function writeBook(progress){
   const transcript = transcriptForBook();
   const faits = (st.faits || []).map(f => "- " + f).join("\n") || "(aucune)";
   const syn = Object.values(st.syntheses || {}).map(x => `« ${x.question} »\n${x.texte}`).join("\n\n");
+  const comp = complementsTxt();
   const intro = `Fiche des faits clés :\n${faits}\n\nTranscription complète :\n${transcript}`
+    + (comp ? `\n\nPrécisions apportées par la personne en relisant une version précédente du livre (elles font foi) :\n${comp}` : "")
     + (syn ? `\n\nFormulations retenues question par question (premiers jets au « je », relus et parfois corrigés par la personne : l'orthographe des noms, lieux et dates qu'elles contiennent fait foi ; pour le reste, la transcription fait foi) :\n${syn}` : "");
   progress("Je prépare le plan du livre…");
   const plan = await callClaude({ system: WRITER_RULES, maxTokens: 4000, effort: "medium", schema: PLAN_SCHEMA,
@@ -1354,8 +1391,8 @@ async function writeBook(progress){
     progress(`J'écris le chapitre ${i + 1} sur ${plan.chapitres.length} : ${c.titre}…`);
     const planTxt = plan.chapitres.map((x, j) => `${j + 1}. ${x.titre} : ${x.contenu}`).join("\n");
     const deja = chapitres.map((x, j) => `${j + 1}. ${plan.chapitres[j].titre} : ${x.paragraphes.join(" ").slice(0, 600)}…`).join("\n") || "(aucun)";
-    const out = await callClaude({ system: WRITER_RULES, maxTokens: 8000, effort: "medium", schema: CHAP_SCHEMA,
-      messages: [{ role: "user", content: `${intro}\n\nPlan du livre :\n${planTxt}\n\nDébut des chapitres déjà écrits (ne répétez pas ce qu'ils racontent) :\n${deja}\n\nRédigez maintenant le chapitre ${i + 1}, « ${c.titre} », qui couvre : ${c.contenu}\nEnviron 400 à 900 mots selon la matière disponible, sans rien inventer pour allonger.` }] });
+    const out = await callClaude({ system: WRITER_RULES, maxTokens: 32000, effort: "medium", schema: CHAP_SCHEMA,
+      messages: [{ role: "user", content: `${intro}\n\nPlan du livre :\n${planTxt}\n\nDébut des chapitres déjà écrits (ne répétez pas ce qu'ils racontent) :\n${deja}\n\nRédigez maintenant le chapitre ${i + 1}, « ${c.titre} », qui couvre : ${c.contenu}\nLongueur : pas de maximum. Tout ce que la personne a raconté pour cette période doit y figurer ; au moins 400 mots si la matière le permet, sans rien inventer pour allonger.` }] });
     chapitres.push(out);
   }
   return { titre: plan.titre, sous_titre: plan.sous_titre, auteur: st.nom || "", date: new Date().toISOString(),
@@ -1367,7 +1404,7 @@ const typoFr = s => esc(s).replace(/'/g, "’").replace(/« /g, "« ").replace(
 
 function bookHtml(L){
   const NUM = ["un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze"];
-  const verifier = L.chapitres.flatMap((c, i) => (c.a_verifier || []).map(v => `<li><b>Chapitre ${i + 1}</b> — ${typoFr(v)}</li>`)).join("");
+  const verifier = L.chapitres.flatMap((c, i) => (c.a_verifier || []).map((v, vi) => `<li><b>Chapitre ${i + 1}</b> — ${typoFr(v)} <button class="ans" data-ci="${i}" data-vi="${vi}">✍ Répondre</button></li>`)).join("");
   const photoBlock = (ph, ci, pi) => `<figure class="photo" data-k="${ci}-${pi}"><div class="ph" title="Cliquez pour choisir une photo">${
       (L.photos || {})[ci + "-" + pi] ? `<img src="${L.photos[ci + "-" + pi]}">` : "Photo à ajouter<br><small>cliquez ici pour la choisir</small>"
     }</div><figcaption>${typoFr(ph.legende)}</figcaption></figure>`;
@@ -1386,7 +1423,7 @@ function bookHtml(L){
   const rep = (L.reperes || []).map(r => `<tr><th>${typoFr(r.annee)}</th><td>${typoFr(r.evenement)}</td></tr>`).join("");
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(L.titre)} — ${esc(L.sous_titre)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{--ink:#2B2622;--accent:#8A5A3B;--muted:#7D736B;--paper:#F4EEE4}
 *{box-sizing:border-box}
@@ -1421,6 +1458,12 @@ figure.photo{margin:5mm 0;break-inside:avoid}.ph{background:var(--paper);border:
 .recette{background:var(--paper);border:.5pt solid var(--accent);padding:4mm 5mm;margin:6mm 0;break-inside:avoid}.recette h4{margin:0 0 2mm;text-align:center;color:var(--accent);font-weight:600}.recette p{text-indent:0;font-style:italic;text-align:left}
 table.rep{width:100%;border-collapse:collapse;font-size:10.5pt}table.rep th{color:var(--accent);text-align:left;vertical-align:top;width:24mm;padding:2mm 0;font-weight:600}table.rep td{padding:2mm 0;border-bottom:.25pt solid #D8CFC4}
 .notes{font-family:system-ui,sans-serif;font-size:15px;background:#FFF8E6;border:1px solid #E5C77A;width:148mm;max-width:calc(100% - 20px);margin:10mm auto;padding:12px 16px}
+.notes li{margin:6px 0}.ans{font-size:14px;padding:4px 10px;border-radius:8px;border:1px solid #C9A27E;background:#fff;cursor:pointer;margin-left:6px}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:20;font-family:system-ui,sans-serif}
+.dlg[hidden]{display:none}.dlg .box{background:#fff;border-radius:14px;padding:18px;width:min(560px,calc(100% - 24px));font-size:17px;color:#2B2622}
+.dlg textarea{width:100%;font-size:18px;font-family:inherit;padding:10px;border:1px solid #D8CFC4;border-radius:10px;margin:10px 0}
+.dlg .row{display:flex;gap:8px;flex-wrap:wrap}.dlg button{flex:1 1 150px;font-size:17px;padding:12px;border-radius:10px;border:0;cursor:pointer;background:#EFE6DA;color:#2B2622}
+.dlg button.mic{background:#C0672F;color:#fff}.dlg button.mic.on{background:#2F7D5B}.dlg button.go{background:#3E2C22;color:#F4EEE4}.dlg .st{color:#7D736B;font-size:15px;min-height:1.3em}
 @media (max-width:600px){.page,.chap,.notes{width:auto;margin:10px;padding:16px}.page{min-height:0}.kicker{margin-top:8mm}}
 </style></head><body>
 <div class="bar"><span>Votre livre est prêt. Cliquez sur un cadre « Photo à ajouter » pour y mettre une photo.</span><button onclick="print()">🖨 Imprimer ou enregistrer en PDF</button></div>
@@ -1432,7 +1475,44 @@ ${verifier ? `<div class="notes"><b>À vérifier avec la famille avant d'imprime
 ${chaps}
 ${rep ? `<section class="chap"><div class="kicker">Repères</div><h2>Les dates de ma vie</h2><div class="orn">◆</div><table class="rep">${rep}</table></section>` : ""}
 <input type="file" id="pick" accept="image/*" style="display:none">
+<div class="dlg" id="dlg" hidden><div class="box">
+  <b>Précision demandée</b><p id="dq" style="margin:6px 0 0"></p>
+  <textarea id="da" rows="5" placeholder="Votre réponse, au clavier ou à la voix…"></textarea>
+  <div class="row"><button class="mic" id="dmic">🎤 Appuyez pour répondre</button><button class="go" id="dgo">Intégrer au livre</button><button id="dno">Annuler</button></div>
+  <p class="st" id="dst"></p>
+</div></div>
 <script>
+(() => {   // dans une fonction : le livre peut être réécrit dans la même fenêtre sans conflit de variables
+// Répondre à un point « à vérifier » : la réponse est intégrée au chapitre par Storytell (fenêtre d'origine)
+let cur = null, rec = null, on = false, base = "";
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const $d = id => document.getElementById(id);
+if (!SR) $d("dmic").style.display = "none";
+document.querySelectorAll(".ans").forEach(b => b.onclick = () => {
+  cur = { ci: +b.dataset.ci, vi: +b.dataset.vi };
+  $d("dq").textContent = b.parentNode.childNodes[1].textContent.replace(/^ — /, "").trim();
+  $d("da").value = ""; $d("dst").textContent = ""; $d("dlg").hidden = false; $d("da").focus();
+});
+function micOff(){ on = false; try { rec && rec.stop(); } catch(e){} $d("dmic").classList.remove("on"); $d("dmic").textContent = "🎤 Appuyez pour répondre"; }
+$d("dmic").onclick = () => {
+  if (on) return micOff();
+  rec = new SR(); rec.lang = "fr-FR"; rec.continuous = true; rec.interimResults = true;
+  base = $d("da").value.trim(); $d("dmic").textContent = "… un instant";
+  rec.onstart = () => { on = true; $d("dmic").classList.add("on"); $d("dmic").textContent = "✔ J'ai fini"; };
+  rec.onresult = e => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; $d("da").value = (base ? base + " " : "") + t; };
+  rec.onend = () => { if (on) micOff(); };
+  rec.onerror = () => { micOff(); $d("dst").textContent = "Le micro n'est pas disponible : écrivez votre réponse."; };
+  try { rec.start(); } catch(e){ micOff(); }
+};
+$d("dno").onclick = () => { micOff(); $d("dlg").hidden = true; };
+$d("dgo").onclick = async () => {
+  micOff();
+  const a = $d("da").value.trim(); if (!a){ $d("dst").textContent = "Écrivez ou dites d'abord votre réponse."; return; }
+  if (!window.opener || !window.opener.storytellAnswerPoint){ $d("dst").textContent = "Rouvrez le livre depuis la page Storytell (« Ouvrir le dernier livre »), puis réessayez."; return; }
+  $d("dgo").disabled = true; $d("dst").textContent = "J'intègre votre réponse dans le chapitre… (une minute environ)";
+  try { await window.opener.storytellAnswerPoint(cur.ci, cur.vi, a, window); }
+  catch(e){ $d("dst").textContent = "Cela n'a pas abouti (" + e.message + "). Votre réponse n'est pas perdue : réessayez."; $d("dgo").disabled = false; }
+};
 let target = null;
 document.querySelectorAll(".ph").forEach(d => d.onclick = () => { target = d; document.getElementById("pick").click(); });
 document.getElementById("pick").onchange = e => {
@@ -1448,6 +1528,7 @@ document.getElementById("pick").onchange = e => {
   };
   img.src = url;
 };
+})();
 <\/script></body></html>`;
 }
 
@@ -1459,6 +1540,21 @@ window.storytellSavePhoto = (k, data) => {
   if (!saveBook(L)){ delete L.photos[k]; saveBook(L); $("bookStatus").textContent = "La photo est dans le livre ouvert, mais trop lourde pour être gardée dans ce navigateur : imprimez le livre avant de le fermer."; }
 };
 function showBook(w, L){ w.document.open(); w.document.write(bookHtml(L)); w.document.close(); }
+const REVISE_SCHEMA = { type: "object", additionalProperties: false, required: ["paragraphes", "a_verifier"],
+  properties: { paragraphes: { type: "array", items: { type: "string" }, description: "Le chapitre complet révisé, au « je »." },
+                a_verifier: { type: "array", items: { type: "string" }, description: "Les points encore à vérifier dans ce chapitre (sans celui qui vient d'être réglé)." } } };
+// Intègre au chapitre la réponse de la personne à un point « à vérifier », puis réaffiche le livre
+window.storytellAnswerPoint = async (ci, vi, reponse, w) => {
+  if (!vcfg.claudeKey) throw new Error("la clé Claude n'est plus enregistrée");
+  const L = loadBook(); const c = L.chapitres[ci]; const point = c.a_verifier[vi];
+  const out = await callClaude({ system: WRITER_RULES, maxTokens: 32000, effort: "medium", schema: REVISE_SCHEMA,
+    messages: [{ role: "user", content: `Voici le chapitre « ${c.titre} » du livre :\n\n${c.paragraphes.join("\n\n")}\n\nPoint qui restait à vérifier : ${point}\nRéponse de la personne (dictée, à ponctuer et corriger sans la déformer) : ${reponse}\n\nIntégrez cette réponse dans le chapitre : corrigez ce qui doit l'être, ajoutez ce qu'elle apporte à l'endroit qui convient, dans le même style et au « je ». Ne changez rien d'autre. Rendez le chapitre complet, et la liste des autres points encore à vérifier (sans celui-ci).` }] });
+  c.paragraphes = out.paragraphes; c.a_verifier = out.a_verifier;
+  (c.photos || []).forEach(ph => { ph.apres_paragraphe = Math.min(ph.apres_paragraphe, out.paragraphes.length); });
+  st.complements = st.complements || []; st.complements.push({ chapitre: c.titre, point, reponse, at: new Date().toISOString() }); save();
+  if (!saveBook(L)){ const p = L.photos; delete L.photos; saveBook(L); L.photos = p; }
+  showBook(w, L);
+};
 
 $("bookOpen").onclick = () => {
   const L = loadBook();
