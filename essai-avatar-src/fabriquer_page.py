@@ -49,10 +49,10 @@ remplace("""  <div class="avatar" id="avatar" aria-hidden="true">""",
 remplace("""    <label style="display:block;font-size:19px;margin-top:10px"><input type="checkbox" id="avatarOn" checked> Afficher le visage animé</label>""",
          """    <label style="display:block;font-size:19px;margin-top:10px"><input type="checkbox" id="avatarOn" checked> Afficher le visage animé</label>
     <p style="font-size:19px;margin-bottom:4px"><b>Visage réaliste (essai SpatialReal)</b></p>
-    <p style="font-size:18px;color:var(--soft);margin-top:0">Demande une voix ElevenLabs ou OpenAI. Dans le studio SpatialReal (app.spatialreal.ai) : « Apps » donne l'App ID et un jeton temporaire (« Generate Temporary Token », valable 24 h) ; la bibliothèque d'avatars donne l'identifiant de l'avatar (icône copier sur la carte). Ces réglages restent dans ce navigateur.</p>
+    <p style="font-size:18px;color:var(--soft);margin-top:0">Demande une voix ElevenLabs ou OpenAI. Dans le studio SpatialReal (app.spatialreal.ai) : « Apps » donne l'App ID et la clé API (« Create API Key »), ou un jeton temporaire de 24 h (bouton de détails de l'app, puis « Generate Temporary Token »). L'un ou l'autre suffit ; la bibliothèque d'avatars donne l'identifiant de l'avatar (icône copier sur la carte). Ces réglages restent dans ce navigateur.</p>
     <input id="srApp" class="small" style="width:100%" placeholder="App ID" autocomplete="off">
     <input id="srAv" class="small" style="width:100%;margin-top:10px" placeholder="Identifiant de l'avatar" autocomplete="off">
-    <input id="srTok" type="password" class="small" style="width:100%;margin-top:10px" placeholder="Jeton temporaire (24 h)" autocomplete="off">
+    <input id="srTok" type="password" class="small" style="width:100%;margin-top:10px" placeholder="Jeton temporaire (24 h) ou clé API" autocomplete="off">
     <label style="display:block;font-size:19px;margin-top:10px"><input type="checkbox" id="srOn"> Utiliser le visage réaliste</label>
     <div class="row"><button class="small" id="srSave">Enregistrer et essayer le visage</button></div>
     <p id="srStatus" style="font-size:18px;color:var(--soft)"></p>""")
@@ -67,16 +67,34 @@ let srcfg = (() => { try { return JSON.parse(localStorage.getItem(SRKEY)) || {};
 function srWanted(){ return !!(srcfg.on && srcfg.appId && srcfg.avatarId && srcfg.token && vcfg.provider && vcfg.provider !== "browser" && vcfg.key); }
 function srStatus(m){ const el = document.getElementById("srStatus"); if (el) el.textContent = m; }
 function srShow(on){ document.getElementById("srBox").classList.toggle("on", !!on && vcfg.avatar !== false); }
-let srStarting = null;
+let srStarting = null, srTokCache = null;
+// Un jeton commence par « eyJ ». Sinon c'est la clé API : on demande un jeton de 24 h à SpatialReal.
+// [HYPOTHÈSE] SpatialReal accepte cet appel depuis le navigateur (sa documentation le réserve à un serveur).
+async function srCredential(){
+  const v = srcfg.token || "";
+  if (v.startsWith("eyJ")) return v;
+  if (srTokCache && srTokCache.exp > Date.now() / 1000 + 600) return srTokCache.tok;
+  const exp = Math.floor(Date.now() / 1000) + 23 * 3600;
+  let r;
+  try {
+    r = await fetch("https://api.spatialreal.com/v1/auth/session-token", {
+      method: "POST", headers: { "X-API-KEY": v, "Content-Type": "application/json" }, body: JSON.stringify({ expire_at: exp }) });
+  } catch(e){ throw new Error("SpatialReal ne répond pas à la clé API depuis ce navigateur (il bloque peut-être cet usage) : utilisez un jeton temporaire"); }
+  if (!r.ok) throw new Error("clé API refusée (" + r.status + ")");
+  const j = await r.json();
+  srTokCache = { tok: j.session_token, exp: j.expire_at || exp };
+  return srTokCache.tok;
+}
 // Appelée dans un clic : le navigateur n'autorise le son qu'après un geste de la personne.
 function srEnsure(){
   if (!srWanted() || !window.StorytellSR) return Promise.resolve(false);
   if (window.StorytellSR.live()) return Promise.resolve(true);
   if (srStarting) return srStarting;
   srStatus("Connexion du visage réaliste…"); srShow(true);
-  srStarting = window.StorytellSR.start({ appId: srcfg.appId, avatarId: srcfg.avatarId, token: srcfg.token }, document.getElementById("srAvatar"))
+  srStarting = srCredential()
+    .then(tok => window.StorytellSR.start({ appId: srcfg.appId, avatarId: srcfg.avatarId, token: tok }, document.getElementById("srAvatar")))
     .then(() => { srStatus("Visage réaliste connecté."); return true; })
-    .catch(e => { console.warn(e); srShow(false); srStatus("Le visage réaliste ne répond pas (" + (e.code || e.message) + "). Le visage dessiné prend le relais."); return false; })
+    .catch(e => { console.warn(e); srShow(false); srStatus("Le visage réaliste ne répond pas (" + (e.code ? e.code + " : " + e.message : e.message) + "). Le visage dessiné prend le relais."); return false; })
     .finally(() => { srStarting = null; });
   return srStarting;
 }
@@ -84,7 +102,7 @@ window.addEventListener("sr-error", e => {
   const err = e.detail || {};
   const why = err.reason === "credits_exhausted" ? "crédits SpatialReal épuisés"
     : err.reason === "session_timeout" ? "durée maximale de session atteinte, elle se reconnecte au prochain clic"
-    : (err.code === "credential-expired" || err.code === "credential-invalid") ? "jeton expiré ou refusé : générez-en un nouveau dans le studio"
+    : (err.code === "credential-expired" || err.code === "credential-invalid") ? "jeton expiré ou refusé : générez-en un nouveau dans le studio, ou collez la clé API"
     : (err.code || err.message);
   srStatus("Visage réaliste interrompu (" + why + ").");
 });
@@ -146,6 +164,7 @@ remplace("""$("avatarOn").checked = vcfg.avatar !== false;""",
 $("srSave").onclick = async () => {
   srcfg = { appId: $("srApp").value.trim(), avatarId: $("srAv").value.trim(), token: $("srTok").value.trim(), on: $("srOn").checked };
   try { localStorage.setItem(SRKEY, JSON.stringify(srcfg)); } catch(e){}
+  srTokCache = null;
   if (window.StorytellSR) await window.StorytellSR.stop();
   if (!srcfg.on){ srShow(false); srStatus("Visage réaliste désactivé."); return; }
   if (!srWanted()){ srStatus("Remplissez les trois champs et choisissez une voix ElevenLabs ou OpenAI avec sa clé."); return; }
