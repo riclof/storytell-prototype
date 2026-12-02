@@ -5,10 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Storytell – Essai visage réaliste</title>
 <!--
-  VERSION D'ESSAI « visage réaliste » (SpatialReal), fabriquée à partir de la v1.3 par essai-avatar-src/fabriquer_page.py.
+  VERSION D'ESSAI « visage réaliste » (SpatialReal), fabriquée à partir de la v1.4 par essai-avatar-src/fabriquer_page.py.
   L'entretien et le livre de cette page sont gardés à part de la version en ligne (autres clés localStorage) ;
   les clés Claude et de voix sont partagées.
-  Prototype Storytell v1.3 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  Prototype Storytell v1.4 — conversation vocale chaleureuse, 100 % navigateur, gratuit.
+  v1.4 (02/12/2026) : retours de Richard sur la v1.3 avec visage réaliste.
+    Avatar en grand, boutons principaux en surimpression en bas de l'image (répondre, modifier, répéter, suivant,
+    retour, pause). Pause : tout s'arrête, l'histoire reste enregistrée, on reprend sur la même question.
+    Récapitulatif de fin de question : bouton micro pour corriger ou compléter à la voix (Claude applique la correction
+    au texte affiché : un nom, un lieu, une date, ou un ajout), en plus de la correction au clavier.
+    Voix : recherche de voix françaises chaleureuses dans la bibliothèque ElevenLabs (extraits gratuits, ajout au compte
+    en un clic), et réglage du débit (« posé » par défaut).
   v1.3 (01/12/2026) : retours de Léon sur la v1.2 avec IA. « Oui, je veux ajouter » ne fait plus passer à la suite :
     Storytell écoute l'ajout, complète le récapitulatif et redemande, jusqu'à « non » ou « C'est bon ».
     Livre : chaque point « à vérifier » a un bouton Répondre (voix ou clavier) ; la réponse est intégrée au chapitre
@@ -45,11 +52,34 @@
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
     font-family:Georgia,"Times New Roman",serif;font-size:22px;line-height:1.5}
-  main{max-width:760px;margin:0 auto;padding:24px 16px 48px}
-  h1{font-size:30px;margin:0 0 4px;font-weight:normal}
-  .chap{color:var(--soft);font-size:18px;margin-bottom:20px}
+  main{max-width:860px;margin:0 auto;padding:16px 16px 48px}
+  h1{font-size:24px;margin:0 0 2px;font-weight:normal}
+  .chap{color:var(--soft);font-size:17px;margin-bottom:12px}
   .question{background:var(--card);border:1px solid var(--line);border-radius:18px;
-    padding:24px;font-size:28px;min-height:120px}
+    padding:18px 22px;font-size:25px;min-height:90px;margin-top:14px}
+  /* Scène : l'avatar en grand, les boutons principaux en surimpression en bas de l'image */
+  .stage{position:relative;width:100%;height:clamp(420px,66vh,720px);border-radius:24px;overflow:hidden;
+    background:radial-gradient(ellipse at 50% 35%,#fff7ee 0%,#f1e3d3 70%,#e7d5c2 100%)}
+  @media (prefers-color-scheme: dark){ .stage{background:radial-gradient(ellipse at 50% 35%,#3a3029 0%,#2a221d 75%)} }
+  .stage .avatar{position:absolute;inset:0 0 150px 0;margin:0;align-items:center}
+  .stage .avatar svg{width:min(78%,340px);height:auto;max-height:100%}
+  .hud{position:absolute;left:0;right:0;bottom:0;padding:60px 14px 12px;
+    background:linear-gradient(to bottom,rgba(20,14,10,0) 0%,rgba(20,14,10,.55) 45%,rgba(20,14,10,.78) 100%);
+    display:flex;flex-direction:column;align-items:center;gap:10px}
+  .hud .big{width:min(100%,460px);padding:18px 22px;font-size:25px;box-shadow:0 4px 18px rgba(0,0,0,.25)}
+  .tools{display:flex;justify-content:center;gap:6px;width:100%;max-width:560px}
+  .tool{flex:1 1 0;min-width:0;border:0;border-radius:14px;background:rgba(255,255,255,.16);color:#fff;
+    font-family:inherit;font-size:15px;line-height:1.2;padding:8px 2px;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:2px;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+  .tool .i{font-size:24px;line-height:1}
+  .tool:hover{background:rgba(255,255,255,.28)}
+  .tool.on{background:var(--accent);color:var(--accent-ink)}
+  @media (max-width:420px){ .tool{font-size:13px} .tool .i{font-size:21px} .hud .big{font-size:22px;padding:15px} }
+  .paused-note{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(20,14,10,.75);color:#fff;
+    padding:8px 16px;border-radius:999px;font-size:17px;display:none;white-space:nowrap}
+  .stage.paused .paused-note{display:block}
+  .recap .row .mic{flex:1 1 220px;background:var(--accent);color:var(--accent-ink);border:0}
+  .recap .row .mic.listening{background:var(--listen)}
   .live{color:var(--soft);font-style:italic;min-height:2em;margin:16px 4px}
   .big{display:block;width:100%;border:0;border-radius:999px;padding:26px;
     font-size:28px;font-family:inherit;cursor:pointer;background:var(--accent);color:var(--accent-ink)}
@@ -86,9 +116,10 @@
   .avatar.hidden{display:none}
   .essai{background:#e7f0ff;color:#1d3b6b;border-radius:12px;padding:10px 14px;font-size:17px;margin-bottom:14px}
   .essai a{color:inherit}
-  #srBox{display:none;justify-content:center;margin:4px 0 18px}
-  #srBox.on{display:flex}
-  #srAvatar{width:min(100%,360px);height:400px;border-radius:24px;overflow:hidden;background:var(--card);position:relative}
+  /* v1.4 : le visage réaliste remplit la scène, les boutons sont en surimpression en bas */
+  #srBox{display:none;position:absolute;inset:0}
+  #srBox.on{display:block}
+  #srAvatar{width:100%;height:100%;overflow:hidden;position:relative}
   #srBox.on + .avatar{display:none}
 </style>
   <script type="module" crossorigin src="./assets/index-NXL2T_Dv.js"></script>
@@ -99,6 +130,7 @@
   <h1>Racontez-moi votre vie</h1>
   <div class="chap" id="chap">Appuyez sur le bouton pour commencer.</div>
   <div id="warn"></div>
+  <div class="stage" id="stage">
   <div id="srBox" aria-hidden="true"><div id="srAvatar"></div></div>
   <div class="avatar" id="avatar" aria-hidden="true">
     <svg viewBox="0 0 200 200">
@@ -136,12 +168,27 @@
       </g>
     </svg>
   </div>
+  <div class="paused-note">⏸ En pause : votre histoire est enregistrée</div>
+  <div class="hud">
+    <button class="big" id="main">▶ Commencer</button>
+    <div class="tools">
+      <button class="tool" id="back" title="Revenir à la question d'avant"><span class="i">⬅</span>Retour</button>
+      <button class="tool" id="repeat" title="Réécouter la question"><span class="i">🔁</span>Répéter</button>
+      <button class="tool" id="modif" title="Corriger ma réponse"><span class="i">✏️</span>Modifier</button>
+      <button class="tool" id="skip" title="Passer à la question suivante"><span class="i">⏭</span>Suivant</button>
+      <button class="tool" id="pause" title="Faire une pause"><span class="i">⏸</span>Pause</button>
+    </div>
+  </div>
+  </div>
   <div class="question" id="question">Bonjour ! Je suis là pour vous écouter raconter votre histoire, à votre rythme.</div>
   <div class="live" id="live"></div>
   <div class="recap" id="recap" hidden>
-    <p>Voici ce que je retiens de votre réponse. Vous pouvez corriger le texte directement, par exemple un nom, un lieu ou une date.</p>
+    <p>Voici ce que je retiens de votre réponse. Corrigez le texte directement au clavier (un nom, un lieu, une date), ou appuyez sur le micro et dites ce qu'il faut changer ou ajouter.</p>
     <textarea id="recapText" rows="8"></textarea>
-    <div class="row"><button class="small" id="recapOk">✔ C'est bon, on continue</button></div>
+    <div class="row">
+      <button class="small mic" id="recapMic">🎤 Corriger ou compléter à la voix</button>
+      <button class="small" id="recapOk">✔ C'est bon, on continue</button>
+    </div>
   </div>
 
   <div class="recap" id="aiGate" hidden>
@@ -154,15 +201,8 @@
     </div>
     <p id="aiGateStatus"></p>
   </div>
-  <button class="big" id="main">▶ Commencer</button>
-
   <div class="row">
-    <button class="small" id="repeat">🔁 Répéter</button>
     <button class="small" id="redo">↩ Recommencer ma réponse</button>
-    <button class="small" id="back">⬅ Question d'avant</button>
-    <button class="small" id="skip">⏭ Passer</button>
-  </div>
-  <div class="row">
     <button class="small" id="secret">🔒 Ne pas mettre ma dernière réponse dans le livre</button>
   </div>
 
@@ -190,6 +230,18 @@
     <input id="vKey" type="password" class="small" style="width:100%;margin-top:10px" placeholder="Clé API" autocomplete="off">
     <select id="vVoiceSel" class="small" style="width:100%;margin-top:10px;display:none"></select>
     <input id="vVoice" class="small" style="width:100%;margin-top:10px" placeholder="Identifiant de voix (facultatif)">
+    <label style="display:block;font-size:19px;margin-top:10px">Débit de la voix
+      <select id="vPace" class="small" style="width:100%">
+        <option value="pose">Posé et rassurant (conseillé)</option>
+        <option value="tres">Très posé</option>
+        <option value="normal">Normal</option>
+      </select></label>
+    <div id="vFindBox" style="display:none;margin-top:12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px">
+      <p style="font-size:19px;margin:0 0 4px"><b>Trouver une voix plus chaleureuse</b></p>
+      <p style="font-size:17px;color:var(--soft);margin:0 0 8px">Cherche dans la bibliothèque ElevenLabs des voix françaises féminines au ton calme et chaleureux. Les extraits sont gratuits. « Choisir » ajoute la voix à votre compte ElevenLabs (il faut un abonnement payant, Starter suffit, pour utiliser une voix de la bibliothèque).</p>
+      <div class="row" style="margin-top:6px"><button class="small" id="vFind">🔎 Chercher des voix chaleureuses</button></div>
+      <div id="vFound"></div>
+    </div>
     <label style="display:block;font-size:19px;margin-top:10px"><input type="checkbox" id="avatarOn" checked> Afficher le visage animé</label>
     <p style="font-size:19px;margin-bottom:4px"><b>Visage réaliste (essai SpatialReal)</b></p>
     <p style="font-size:18px;color:var(--soft);margin-top:0">Demande une voix ElevenLabs ou OpenAI. Dans le studio SpatialReal (app.spatialreal.ai) : « Apps » donne l'App ID et la clé API (« Create API Key »), ou un jeton temporaire de 24 h (bouton de détails de l'app, puis « Generate Temporary Token »). L'un ou l'autre suffit ; la bibliothèque d'avatars donne l'identifiant de l'avatar (icône copier sur la carte). Ces réglages restent dans ce navigateur.</p>
@@ -435,6 +487,11 @@ const DEFAULT_EL_VOICE = "21m00Tcm4TlvDq8ikWAM";
 const DEFAULT_OAI_VOICE = "coral";
 const OAI_INSTRUCTIONS = "Parle en français de France, d'une voix chaleureuse, douce et posée, avec un débit un peu lent, comme une biographe bienveillante qui s'adresse avec respect à une personne âgée.";
 let currentAudio = null;
+// Débit de la voix : « posé » par défaut (retour v1.3 : voix plus chaude, posée, rassurante).
+// Une stabilité plus haute rend le ton plus égal et plus calme ; [HYPOTHÈSE] valeurs à affiner à l'oreille.
+const PACES = { normal: { stability: 0.6, speed: 0.95 }, pose: { stability: 0.7, speed: 0.9 }, tres: { stability: 0.78, speed: 0.84 } };
+function elSettings(){ const p = PACES[vcfg.pace || "pose"] || PACES.pose; return { stability: p.stability, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: p.speed }; }
+function oaiInstructions(){ return OAI_INSTRUCTIONS + (vcfg.pace === "tres" ? " Parle lentement, avec de petites pauses entre les phrases." : vcfg.pace === "normal" ? "" : " Garde un débit posé."); }
 
 async function fetchNaturalAudio(text){
   if (vcfg.provider === "elevenlabs"){
@@ -443,7 +500,7 @@ async function fetchNaturalAudio(text){
       method: "POST",
       headers: { "xi-api-key": vcfg.key, "Content-Type": "application/json", "Accept": "audio/mpeg" },
       body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", language_code: "fr",
-        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 0.92 } })
+        voice_settings: elSettings() })
     });
     if (r.status === 402) throw new Error("ElevenLabs : cette voix demande un abonnement payant. Choisissez une voix marquée « gratuite » dans la liste");
     if (!r.ok) throw new Error("ElevenLabs " + r.status + " " + (await r.text()).slice(0, 200));
@@ -454,7 +511,7 @@ async function fetchNaturalAudio(text){
       method: "POST",
       headers: { "Authorization": "Bearer " + vcfg.key, "Content-Type": "application/json" },
       body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: /^[a-z]+$/.test(vcfg.voiceId || "") ? vcfg.voiceId : DEFAULT_OAI_VOICE,
-        input: text, instructions: OAI_INSTRUCTIONS, response_format: "mp3" })
+        input: text, instructions: oaiInstructions(), response_format: "mp3" })
     });
     if (!r.ok) throw new Error("OpenAI " + r.status + " " + (await r.text()).slice(0, 200));
     return r.blob();
@@ -539,7 +596,7 @@ async function fetchNaturalPCM(text){
       method: "POST",
       headers: { "xi-api-key": vcfg.key, "Content-Type": "application/json" },
       body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", language_code: "fr",
-        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 0.92 } })
+        voice_settings: elSettings() })
     });
     if (r.status === 402) throw new Error("ElevenLabs : cette voix demande un abonnement payant. Choisissez une voix marquée « gratuite » dans la liste");
     if (!r.ok) throw new Error("ElevenLabs " + r.status + " " + (await r.text()).slice(0, 200));
@@ -548,7 +605,7 @@ async function fetchNaturalPCM(text){
       method: "POST",
       headers: { "Authorization": "Bearer " + vcfg.key, "Content-Type": "application/json" },
       body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: /^[a-z]+$/.test(vcfg.voiceId || "") ? vcfg.voiceId : DEFAULT_OAI_VOICE,
-        input: text, instructions: OAI_INSTRUCTIONS, response_format: "pcm" })
+        input: text, instructions: oaiInstructions(), response_format: "pcm" })
     });
     if (!r.ok) throw new Error("OpenAI " + r.status + " " + (await r.text()).slice(0, 200));
   } else throw new Error("pas de service");
@@ -713,7 +770,8 @@ function stopListening(){
   listening = false; if (IOS) stopIos();
   setButton();
   const text = finalText.trim(); finalText = "";
-  if (text) handleAnswer(text); else $("live").textContent = "Je n'ai rien entendu. Appuyez pour parler.";
+  const pourRecap = recapVoice; recapVoice = false; recapMicUi();
+  if (text) (pourRecap ? reviseByVoice(text) : handleAnswer(text)); else $("live").textContent = "Je n'ai rien entendu. Appuyez pour parler.";
 }
 
 /* ---------- Déroulé de la conversation ---------- */
@@ -741,6 +799,7 @@ function setProfil(k, v){
 
 async function ask(text, opts = {}){
   $("question").textContent = text;
+  if (paused){ if (!opts.noLog) addLog("agent", text); setButton(); return; }
   const total = FLAT.filter(applies).length, k = FLAT.slice(0, st.idx + 1).filter(applies).length;
   $("chap").textContent = (current() ? `Chapitre : ${current().chapter} · question ${k} sur ${total}` : "Fin de l'entretien") + (vcfg.claudeKey ? " · IA Claude" : " · sans IA");
   if (!opts.noLog) addLog("agent", text);
@@ -961,13 +1020,84 @@ function applyStep(r, nWords, prive){
 async function addToRecap(nWords, aiText){
   const th = theme(), qi = st.idx;
   th.mots += nWords;
-  thinking(true); await writeSynthesis(qi); thinking(false);
-  const txt = st.syntheses?.[qi]?.texte || rawAnswers(qi);
-  if (txt) showRecap(qi, txt);
-  th.recapN = st.log.filter(l => l.qi === qi && l.who === "senior").length; save();
-  const q = aiText && /\?\s*$/.test(aiText) ? aiText : "Merci. Souhaitez-vous ajouter autre chose ?";
-  return ask("J'ai complété le texte à l'écran. " + q);
+  const said = [...st.log].reverse().find(x => x.who === "senior")?.text || "";
+  const r = await reviseRecap(qi, said);
+  if (r.type === "rien"){ advance(); save(); return askCurrent(pick(["Très bien.", "Entendu."])); }
+  const q = aiText && /\?\s*$/.test(aiText) && r.type === "ajout" ? aiText : "Souhaitez-vous changer ou ajouter autre chose ?";
+  return ask((r.dit || "J'ai mis à jour le texte à l'écran.") + " " + q);
 }
+
+/* ---------- v1.4 : corriger ou compléter le récapitulatif à la voix ----------
+   Claude applique ce que la personne dit au texte affiché : correction (nom, lieu, date mal compris) ou ajout.
+   Le texte obtenu compte comme relu par la personne (ses corrections font foi pour la suite et pour le livre). */
+const RECAP_FIX_RULES = `Vous aidez une personne âgée à relire le texte qui résume sa réponse à une question d'entretien, écrit à la première personne (« je »). Elle vient de dire à voix haute ce qu'elle veut changer ou ajouter. Sa parole a été transcrite automatiquement : les noms propres peuvent être approximatifs, déduisez ce qu'elle veut dire.
+- Correction (« non, ce n'est pas Lyon, c'est Lille », « mon frère s'appelle Jean-Paul ») : appliquez-la partout où elle concerne le texte, sans rien changer d'autre.
+- Ajout (un souvenir, un détail, une précision) : intégrez-le à l'endroit le plus naturel, au « je », dans son style et avec ses mots, sans rien inventer.
+- Si elle dit seulement que c'est bien ou qu'elle n'a rien à changer : type rien, texte inchangé.
+- Gardez tout le reste du texte mot pour mot. Ne raccourcissez pas.
+- dit : une phrase courte et chaleureuse, au vouvoiement, qui dit ce qui a été fait (ex. « C'est corrigé : Lille et non Lyon. » ou « J'ai ajouté le passage sur votre chien. »). Pas de question.`;
+const RECAP_FIX_SCHEMA = { type: "object", additionalProperties: false, required: ["texte", "type", "dit"],
+  properties: { texte: { type: "string", description: "Le texte complet après correction ou ajout." },
+                type: { type: "string", enum: ["correction", "ajout", "rien"] },
+                dit: { type: "string", description: "Ce que Storytell dit à voix haute pour confirmer." } } };
+function capSentence(t){ return t.trim().replace(/^./, c => c.toUpperCase()).replace(/([^.!?…])$/, "$1."); }
+async function reviseRecap(qi, said){
+  const base = $("recap").hidden ? (st.syntheses?.[qi]?.texte || rawAnswers(qi)) : $("recapText").value.trim();
+  let out = null;
+  if (vcfg.claudeKey){
+    thinking(true);
+    try {
+      out = await callClaude({ system: RECAP_FIX_RULES, schema: RECAP_FIX_SCHEMA, maxTokens: 8000, effort: "low",
+        messages: [{ role: "user", content: `Question : ${fill(FLAT[qi].q)}\n\nTexte actuellement à l'écran :\n${base || "(vide)"}\n\nCe que la personne vient de dire :\n${said}` }] });
+    } catch(e){ console.warn("Correction à la voix :", e); }
+    thinking(false);
+  }
+  if (!out || !out.texte){
+    if (RE_RIEN.test(said.toLowerCase().trim()) && said.split(/\s+/).length < 10) return { type: "rien" };
+    out = { texte: (base ? base + " " : "") + capSentence(said), type: "ajout", dit: "Je l'ai ajouté au texte à l'écran." };
+  }
+  if (out.type !== "rien"){
+    st.syntheses = st.syntheses || {};
+    st.syntheses[qi] = { ...(st.syntheses[qi] || { question: fill(FLAT[qi].q) }), texte: out.texte, edite: true };
+    const l = st.log.find(x => x.who === "synthese" && x.qi === qi);
+    if (l) l.text = out.texte;
+    else st.log.push({ who: "synthese", text: out.texte, qi, question: fill(FLAT[qi].q), chapter: FLAT[qi].chapter, at: new Date().toISOString() });
+    showRecap(qi, out.texte);
+  }
+  theme().recapN = st.log.filter(l => l.qi === qi && l.who === "senior").length;
+  save(); renderLog();
+  return out;
+}
+let recapVoice = false;
+function recapMicUi(){
+  const b = $("recapMic"); if (!b) return;
+  const on = recapVoice && (listening || armed);
+  b.classList.toggle("listening", on);
+  b.textContent = on ? (armed ? "… un instant" : "✔ J'ai fini, appliquer") : "🎤 Corriger ou compléter à la voix";
+}
+async function reviseByVoice(text){
+  $("live").textContent = "";
+  if (!typedOk(text)) return;
+  const qi = st.idx, th = theme();
+  snapshot();
+  addLog("senior", text, { question: fill(current().q), modif: true });
+  th.mots += text.split(/\s+/).filter(Boolean).length;
+  const r = await reviseRecap(qi, text);
+  if (r.type === "rien" && th.phase === "confirmation"){ advance(); save(); return askCurrent(pick(["Très bien.", "Entendu."])); }
+  if (r.type === "rien") return ask("Très bien, je ne change rien.", { noLog: true });
+  return ask((r.dit || "C'est fait, le texte à l'écran est à jour.") + " Souhaitez-vous changer ou ajouter autre chose ?");
+}
+function typedOk(text){ return !!text && !isEcho(text); }
+$("recapMic").onclick = () => {
+  unlockAudio();
+  if (!SR){ $("recapText").focus(); $("live").textContent = "Ce navigateur ne reconnaît pas la voix : corrigez le texte au clavier."; return; }
+  if (recapVoice && listening) return stopListening();
+  if (armed) return;
+  if (paused) setPause(false, true);
+  stopSilently();
+  recapVoice = true; startListening(true); recapMicUi();
+  $("live").textContent = "Dites ce qu'il faut corriger ou ajouter, par exemple : « ce n'est pas Lyon, c'est Lille ».";
+};
 
 /* ---------- Étapes 3 et 4 de Léon : récapitulatif affiché, corrigeable, puis confirmation ---------- */
 async function enterConfirmation(ack, aiText){
@@ -1279,9 +1409,9 @@ function extractName(text){
 const NOT_NAME = /\b(bonjour|re-bonjour|reprenons|reprendre|nous|vous|je|où|en|étions|merci|oui|non|question|parlons|appelez|comment|histoire|storytell)\b/i;
 function plausibleName(n){ return !!n && n.length <= 40 && n.split(/\s+/).length <= 3 && !NOT_NAME.test(n); }
 
-function goBack(){ stopSilently(); st.relanced = false; st.followups = 0; st.idx = prevIdx(Math.max(0, st.idx - 1)); newTheme(); save(); askCurrent("D'accord, revenons à la question d'avant."); }
-function skip(){ stopSilently(); st.relanced = false; advance(theme().mots === 0); save(); askCurrent("Pas de souci, passons à la suite."); }
-function stopSilently(){ if (window.StorytellSR) window.StorytellSR.interrupt(); if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; armed = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
+function goBack(){ if (paused) setPause(false, true); stopSilently(); st.relanced = false; st.followups = 0; st.idx = prevIdx(Math.max(0, st.idx - 1)); newTheme(); save(); askCurrent("D'accord, revenons à la question d'avant."); }
+function skip(){ if (paused) setPause(false, true); stopSilently(); st.relanced = false; advance(theme().mots === 0); save(); askCurrent("Pas de souci, passons à la suite."); }
+function stopSilently(){ if (window.StorytellSR) window.StorytellSR.interrupt(); if (currentAudio){ currentAudio.pause(); currentAudio = null; } listening = false; armed = false; recapVoice = false; finalText = ""; if (IOS) stopIos(); clearTimeout(silenceTimer); setButton(); }
 
 function finish(){
   $("chap").textContent = "Fin de l'entretien";
@@ -1293,9 +1423,15 @@ function setButton(speaking){
   const b = $("main");
   b.classList.toggle("listening", listening); avatarState();
   b.disabled = !!speaking;
+  recapMicUi();
+  $("stage").classList.toggle("paused", paused);
+  $("pause").innerHTML = paused ? '<span class="i">▶</span>Reprendre' : '<span class="i">⏸</span>Pause';
+  $("pause").classList.toggle("on", paused);
   if (!st.started) b.textContent = "▶ Commencer";
+  else if (paused){ b.disabled = false; b.textContent = "▶ Reprendre"; }
   else if (speaking) b.textContent = "… je parle";
   else if (armed) b.textContent = "… un instant";
+  else if (listening && recapVoice) b.textContent = "✔ J'ai fini";
   else if (listening) b.textContent = "✔ J'ai fini de répondre";
   else if (st.idx >= FLAT.length) b.textContent = "Entretien terminé";
   else b.textContent = "🎤 Appuyez pour répondre";
@@ -1321,8 +1457,40 @@ $("aiGo").onclick = async () => {
   $("aiGate").hidden = true; $("main").onclick();
 };
 $("aiSkip").onclick = () => { sansIA = true; $("aiGate").hidden = true; $("main").onclick(); };
+/* ---------- v1.4 : pause et modifier ---------- */
+let paused = false;
+function setPause(on, silent){
+  paused = on;
+  if (on){
+    stopSilently(); recapVoice = false;
+    try { if ("speechSynthesis" in window) speechSynthesis.cancel(); } catch(e){}
+    $("live").textContent = "En pause. Votre histoire est enregistrée à chaque réponse : reprenez quand vous voulez, ou fermez cette page et revenez plus tard.";
+    setButton(); return;
+  }
+  setButton();
+  if (!silent){ $("live").textContent = ""; ask($("question").textContent, { noLog: true }); }
+}
+$("pause").onclick = () => { unlockAudio(); if (!st.started) return; setPause(!paused); };
+$("modif").onclick = () => {
+  const qi = st.idx;
+  if ($("recap").hidden){
+    const txt = st.syntheses?.[qi]?.texte || (qi < FLAT.length ? rawAnswers(qi) : "");
+    if (txt) showRecap(qi, txt);
+  }
+  if (!$("recap").hidden){
+    $("recap").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("recapText").focus();
+    $("live").textContent = "Corrigez le texte au clavier, ou appuyez sur le micro orange pour le dire à voix haute.";
+    return;
+  }
+  // Pas encore de réponse à cette question : on propose d'écrire
+  const d = $("typed").closest("details"); d.open = true;
+  d.scrollIntoView({ behavior: "smooth", block: "center" }); $("typed").focus();
+  $("live").textContent = "Vous n'avez pas encore répondu à cette question : vous pouvez écrire votre réponse ici, ou appuyer sur « Répondre ».";
+};
 $("main").onclick = async () => {
   if (srWanted() && !(window.StorytellSR && window.StorytellSR.live())) await srEnsure();
+  if (paused && st.started) return setPause(false);
   if (!st.started && !vcfg.claudeKey && !sansIA){ $("aiGate").hidden = false; $("aiKey2").focus(); return; }
   if (!st.started){
     st.started = true; save(); unlockAudio(); if (!IOS) ensureEngine();
@@ -1332,10 +1500,10 @@ $("main").onclick = async () => {
                   : askCurrent("Bonjour ! Je suis ravie de vous écouter. Prenez tout votre temps, il n'y a pas de mauvaise réponse.");
   }
   unlockAudio();
-  if (listening) stopListening(); else if (!armed && st.idx < FLAT.length) startListening(true);
+  if (listening) stopListening(); else if (!armed && st.idx < FLAT.length){ recapVoice = false; startListening(true); }
 };
 $("redo").onclick = redo;
-$("repeat").onclick = async () => { unlockAudio(); stopSilently(); await srEnsure(); ask($("question").textContent, { noLog: true }); };
+$("repeat").onclick = async () => { unlockAudio(); if (paused) setPause(false, true); stopSilently(); await srEnsure(); ask($("question").textContent, { noLog: true }); };
 $("back").onclick = goBack;
 $("skip").onclick = skip;
 $("secret").onclick = () => {
@@ -1689,6 +1857,8 @@ $("bookMake").onclick = async () => {
 $("vProvider").value = vcfg.provider || "browser";
 $("vKey").value = vcfg.key || "";
 $("vVoice").value = vcfg.voiceId || "";
+$("vPace").value = vcfg.pace || "pose";
+$("vPace").onchange = () => $("vSave").onclick();
 $("srApp").value = srcfg.appId || ""; $("srAv").value = srcfg.avatarId || ""; $("srTok").value = srcfg.token || ""; $("srOn").checked = !!srcfg.on;
 $("srSave").onclick = async () => {
   srcfg = { appId: $("srApp").value.trim(), avatarId: $("srAv").value.trim(), token: $("srTok").value.trim(), on: $("srOn").checked };
@@ -1708,24 +1878,91 @@ $("avatarOn").onchange = () => { vcfg.avatar = $("avatarOn").checked; saveVcfg()
 
 async function loadElVoices(){
   const sel = $("vVoiceSel");
-  if ($("vProvider").value !== "elevenlabs" || !$("vKey").value.trim()){ sel.style.display = "none"; $("vVoice").style.display = ""; return; }
+  if ($("vProvider").value !== "elevenlabs" || !$("vKey").value.trim()){ sel.style.display = "none"; $("vVoice").style.display = ""; $("vFindBox").style.display = "none"; return; }
   try {
     const r = await fetch("https://api.elevenlabs.io/v1/voices", { headers: { "xi-api-key": $("vKey").value.trim() } });
     if (!r.ok) throw new Error(r.status);
     const vs = (await r.json()).voices || [];
     const free = v => ["premade", "cloned", "generated"].includes(v.category);
     vs.sort((a, b) => free(b) - free(a));
-    sel.innerHTML = vs.map(v => `<option value="${v.voice_id}" ${free(v) ? "" : "disabled"}>${escapeHtml(v.name)}${free(v) ? " (gratuite)" : " (abonnement payant)"}</option>`).join("");
+    // v1.4 : les voix de la bibliothèque ajoutées au compte sont aussi proposées (elles demandent un abonnement payant)
+    sel.innerHTML = vs.map(v => `<option value="${v.voice_id}">${escapeHtml(v.name)}${free(v) ? " (gratuite)" : " (bibliothèque, abonnement payant)"}</option>`).join("");
     const firstFree = vs.find(free);
     vcfg.elDefault = firstFree ? firstFree.voice_id : "";
-    const keep = vs.find(v => v.voice_id === vcfg.voiceId && free(v));
+    const keep = vs.find(v => v.voice_id === vcfg.voiceId);
     sel.value = keep ? keep.voice_id : (vcfg.elDefault || "");
     sel.style.display = ""; $("vVoice").style.display = "none";
   } catch(e){
     // clé sans droit de lecture des voix : on garde le champ libre
     sel.style.display = "none"; $("vVoice").style.display = "";
   }
+  $("vFindBox").style.display = "";
 }
+
+/* ---------- v1.4 : trouver une voix française chaleureuse et posée (bibliothèque ElevenLabs) ----------
+   On lit la bibliothèque partagée avec la clé de la personne, on classe les voix selon leur description
+   (chaleureuse, calme, douce, narratrice, âge mûr), et on fait écouter l'extrait fourni (gratuit). */
+const WARM_WORDS = { warm: 3, chaleur: 3, calm: 3, calme: 3, soothing: 3, apais: 3, reassur: 3, rassur: 3, gentle: 2, doux: 2, douce: 2, soft: 2,
+  posé: 3, pose: 2, tender: 2, tendre: 2, comfort: 2, mature: 2, narrat: 2, audiobook: 2, storytell: 2, conteu: 2, conte: 1, deep: 1, grave: 1, smooth: 1, velout: 2, kind: 1, bienveill: 2 };
+const COLD_WORDS = /(energetic|énergique|upbeat|excited|dynamique|tiktok|social|young|jeune|child|enfant|ado|perky|girly|sexy|seduct|whisper|chuchot|angry|news|advert|publicit)/i;
+function warmScore(v){
+  const txt = [v.name, v.descriptive, v.description, v.use_case, v.age].join(" ").toLowerCase();
+  let sc = 0;
+  for (const [w, k] of Object.entries(WARM_WORDS)) if (txt.includes(w)) sc += k;
+  if (/middle|old|mature|âg/.test(v.age || "")) sc += 2;
+  if (COLD_WORDS.test(txt)) sc -= 4;
+  sc += Math.log10(1 + (v.usage_character_count_1y || 0)) / 3;   // les voix très utilisées sont en général de bonne qualité
+  return sc;
+}
+function frPreview(v){ const f = (v.verified_languages || []).find(l => /^fr/.test(l.language || "") && l.preview_url); return (f && f.preview_url) || v.preview_url || ""; }
+let foundVoices = [];
+$("vFind").onclick = async () => {
+  const key = $("vKey").value.trim(); const box = $("vFound");
+  if (!key){ box.innerHTML = "<p>Collez d'abord la clé ElevenLabs.</p>"; return; }
+  box.innerHTML = "<p style='font-size:18px;color:var(--soft)'>Je cherche…</p>";
+  const get = async q => { const r = await fetch("https://api.elevenlabs.io/v1/shared-voices?" + q, { headers: { "xi-api-key": key } }); if (!r.ok) throw new Error(r.status); return (await r.json()).voices || []; };
+  try {
+    const seen = new Map();
+    const lots = await Promise.allSettled([
+      get("page_size=100&language=fr&gender=female&sort=usage_character_count_1y"),
+      get("page_size=60&language=fr&gender=female&search=chaleureuse"),
+      get("page_size=60&language=fr&gender=female&search=calm"),
+      get("page_size=60&language=fr&gender=female&search=narration")
+    ]);
+    for (const l of lots) if (l.status === "fulfilled") for (const v of l.value) seen.set(v.voice_id, v);
+    if (!seen.size){ const err = lots.find(l => l.status === "rejected"); throw new Error(err ? err.reason.message : "aucune voix"); }
+    foundVoices = [...seen.values()].filter(v => frPreview(v)).map(v => ({ v, sc: warmScore(v) })).sort((a, b) => b.sc - a.sc).slice(0, 10).map(x => x.v);
+    box.innerHTML = foundVoices.map((v, i) => `<div style="border-top:1px solid var(--line);padding:10px 0">
+      <b>${escapeHtml(v.name)}</b> <span style="font-size:16px;color:var(--soft)">${escapeHtml([v.descriptive, v.age && v.age.replace("_", " "), v.accent].filter(Boolean).join(" · "))}</span>
+      ${v.description ? `<div style="font-size:16px;color:var(--soft)">${escapeHtml(v.description.slice(0, 160))}</div>` : ""}
+      <div class="row" style="margin-top:6px"><button class="small" data-play="${i}">▶ Écouter l'extrait</button><button class="small" data-pick="${i}">✔ Choisir cette voix</button></div></div>`).join("")
+      || "<p>Aucune voix trouvée.</p>";
+  } catch(e){ box.innerHTML = `<p>La bibliothèque ne répond pas (${escapeHtml(e.message)}). Vérifiez que la clé a le droit « Voices : lecture ».</p>`; }
+};
+$("vFound").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  unlockAudio();
+  if (b.dataset.play != null){
+    const v = foundVoices[+b.dataset.play]; stopSilently();
+    sharedAudio.src = frPreview(v); sharedAudio.onplay = null; sharedAudio.play().catch(() => {});
+    return;
+  }
+  const v = foundVoices[+b.dataset.pick]; const key = $("vKey").value.trim();
+  b.textContent = "… ajout"; b.disabled = true;
+  try {
+    if (!v.is_added_by_user){
+      const r = await fetch(`https://api.elevenlabs.io/v1/voices/add/${encodeURIComponent(v.public_owner_id)}/${encodeURIComponent(v.voice_id)}`, {
+        method: "POST", headers: { "xi-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify({ new_name: v.name }) });
+      // déjà dans le compte : ce n'est pas une erreur
+      if (!r.ok && r.status !== 400 && r.status !== 409) throw new Error(r.status + " " + (await r.text()).slice(0, 160));
+    }
+    vcfg = { ...vcfg, provider: "elevenlabs", key, voiceId: v.voice_id }; saveVcfg();
+    $("vProvider").value = "elevenlabs"; $("vVoice").value = v.voice_id;
+    await loadElVoices(); $("vVoiceSel").value = v.voice_id; refreshVoiceStatus();
+    b.textContent = "✔ Voix choisie";
+    $("vTest").onclick();
+  } catch(err){ b.disabled = false; b.textContent = "✔ Choisir cette voix"; $("voiceStatus").textContent = "La voix n'a pas pu être ajoutée (" + err.message + ")."; }
+});
 $("vVoiceSel").onchange = () => { $("vVoice").value = $("vVoiceSel").value; $("vSave").onclick(); };
 function refreshVoiceStatus(){
   const p = vcfg.provider || "browser";
@@ -1735,7 +1972,7 @@ function refreshVoiceStatus(){
 $("vSave").onclick = () => {
   const sel = $("vVoiceSel");
   const voiceId = sel.style.display !== "none" ? sel.value : $("vVoice").value.trim();
-  vcfg = { ...vcfg, provider: $("vProvider").value, key: $("vKey").value.trim(), voiceId };
+  vcfg = { ...vcfg, provider: $("vProvider").value, key: $("vKey").value.trim(), voiceId, pace: $("vPace").value };
   saveVcfg(); refreshVoiceStatus();
 };
 $("vTest").onclick = async () => { unlockAudio(); $("vSave").onclick(); await srEnsure(); speak("Bonjour, je suis très heureuse de faire votre connaissance. Racontez-moi votre histoire, à votre rythme."); };

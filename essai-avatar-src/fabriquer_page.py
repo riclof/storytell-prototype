@@ -20,11 +20,11 @@ def remplace(old, new, count=1):
 remplace("<title>Storytell – Racontez-moi</title>",
          "<title>Storytell – Essai visage réaliste</title>")
 remplace("""<!--
-  Prototype Storytell v1.3""", """<!--
-  VERSION D'ESSAI « visage réaliste » (SpatialReal), fabriquée à partir de la v1.3 par essai-avatar-src/fabriquer_page.py.
+  Prototype Storytell v1.4""", """<!--
+  VERSION D'ESSAI « visage réaliste » (SpatialReal), fabriquée à partir de la v1.4 par essai-avatar-src/fabriquer_page.py.
   L'entretien et le livre de cette page sont gardés à part de la version en ligne (autres clés localStorage) ;
   les clés Claude et de voix sont partagées.
-  Prototype Storytell v1.3""")
+  Prototype Storytell v1.4""")
 remplace("""  <h1>Racontez-moi votre vie</h1>""",
          """  <div class="essai">Version d'essai : visage réaliste (SpatialReal). <a href="../">Version habituelle</a></div>
   <h1>Racontez-moi votre vie</h1>""")
@@ -37,9 +37,10 @@ remplace('const BKEY = "storytell-livre-v1";', 'const BKEY = "storytell-essai-av
 remplace("""  .avatar.hidden{display:none}""", """  .avatar.hidden{display:none}
   .essai{background:#e7f0ff;color:#1d3b6b;border-radius:12px;padding:10px 14px;font-size:17px;margin-bottom:14px}
   .essai a{color:inherit}
-  #srBox{display:none;justify-content:center;margin:4px 0 18px}
-  #srBox.on{display:flex}
-  #srAvatar{width:min(100%,360px);height:400px;border-radius:24px;overflow:hidden;background:var(--card);position:relative}
+  /* v1.4 : le visage réaliste remplit la scène, les boutons sont en surimpression en bas */
+  #srBox{display:none;position:absolute;inset:0}
+  #srBox.on{display:block}
+  #srAvatar{width:100%;height:100%;overflow:hidden;position:relative}
   #srBox.on + .avatar{display:none}""")
 remplace("""  <div class="avatar" id="avatar" aria-hidden="true">""",
          """  <div id="srBox" aria-hidden="true"><div id="srAvatar"></div></div>
@@ -115,7 +116,7 @@ async function fetchNaturalPCM(text){
       method: "POST",
       headers: { "xi-api-key": vcfg.key, "Content-Type": "application/json" },
       body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", language_code: "fr",
-        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 0.92 } })
+        voice_settings: elSettings() })
     });
     if (r.status === 402) throw new Error("ElevenLabs : cette voix demande un abonnement payant. Choisissez une voix marquée « gratuite » dans la liste");
     if (!r.ok) throw new Error("ElevenLabs " + r.status + " " + (await r.text()).slice(0, 200));
@@ -124,7 +125,7 @@ async function fetchNaturalPCM(text){
       method: "POST",
       headers: { "Authorization": "Bearer " + vcfg.key, "Content-Type": "application/json" },
       body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: /^[a-z]+$/.test(vcfg.voiceId || "") ? vcfg.voiceId : DEFAULT_OAI_VOICE,
-        input: text, instructions: OAI_INSTRUCTIONS, response_format: "pcm" })
+        input: text, instructions: oaiInstructions(), response_format: "pcm" })
     });
     if (!r.ok) throw new Error("OpenAI " + r.status + " " + (await r.text()).slice(0, 200));
   } else throw new Error("pas de service");
@@ -149,12 +150,12 @@ remplace("""function stopSilently(){ if (currentAudio){ currentAudio.pause(); cu
 
 # 6. Connexion du visage au clic (le premier « Commencer », puis chaque appui si la session s'est arrêtée)
 remplace("""$("main").onclick = () => {
-  if (!st.started && !vcfg.claudeKey && !sansIA){""",
+  if (paused && st.started) return setPause(false);""",
          """$("main").onclick = async () => {
   if (srWanted() && !(window.StorytellSR && window.StorytellSR.live())) await srEnsure();
-  if (!st.started && !vcfg.claudeKey && !sansIA){""")
-remplace("""$("repeat").onclick = () => { unlockAudio(); stopSilently(); ask(""",
-         """$("repeat").onclick = async () => { unlockAudio(); stopSilently(); await srEnsure(); ask(""")
+  if (paused && st.started) return setPause(false);""")
+remplace("""$("repeat").onclick = () => { unlockAudio(); if (paused) setPause(false, true); stopSilently(); ask(""",
+         """$("repeat").onclick = async () => { unlockAudio(); if (paused) setPause(false, true); stopSilently(); await srEnsure(); ask(""")
 remplace("""$("vTest").onclick = () => { unlockAudio(); $("vSave").onclick(); speak(""",
          """$("vTest").onclick = async () => { unlockAudio(); $("vSave").onclick(); await srEnsure(); speak(""")
 
